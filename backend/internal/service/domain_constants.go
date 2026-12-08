@@ -558,6 +558,13 @@ const (
 	// the Model Plaza page (global pricing notes, exchange rate, promotions, ...).
 	SettingKeyModelPlazaDescription = "model_plaza_description"
 
+	// SettingKeyModelPlazaCNYRate stores the USD->CNY rate used by the Model Plaza page to
+	// convert official (USD) prices for display. Display only: it never affects billing.
+	SettingKeyModelPlazaCNYRate = "model_plaza_cny_rate"
+
+	// DefaultModelPlazaCNYRate is used when model_plaza_cny_rate is unset or invalid.
+	DefaultModelPlazaCNYRate = 6.7
+
 	// SettingKeyPluginManagementEnabled controls sidebar visibility only; it does
 	// not stop or otherwise change already loaded plugin runtimes.
 	SettingKeyPluginManagementEnabled = "plugin_management_enabled"

@@ -352,6 +352,8 @@ const props = defineProps<{
    */
   peakWindow?: string
   peakRateMultiplier?: number | null
+  /** 官方价(USD)折算人民币的展示汇率(系统配置);缺失或非法时回落默认值。 */
+  cnyRate?: number
 }>()
 
 const { t } = useI18n()
@@ -407,8 +409,14 @@ const MIN_DECIMALS = 2
 /** 模型广场价格统一按人民币展示。 */
 const CNY_SYMBOL = '¥'
 
-/** 官方价(美元)折算人民币的展示汇率;仅影响展示,不参与实付计算。 */
-const OFFICIAL_CNY_RATE = 6.7
+/** 汇率缺失(旧后端)或非法时回落的默认值,与后端默认保持一致。 */
+const DEFAULT_CNY_RATE = 6.7
+
+/** 官方价(美元)折算人民币的展示汇率(系统配置);仅影响展示,不参与实付计算。 */
+const officialCnyRate = computed(() => {
+  const v = props.cnyRate
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : DEFAULT_CNY_RATE
+})
 
 /** 表格行:每个模型一行标准价;配置了分时倍率的模型再按时段各加一行。 */
 interface PlazaRow {
@@ -463,10 +471,10 @@ function paidRequestPrice(m: PlazaModel, value: number | null | undefined): stri
   return formatScaled(value * requestRate(m), 1, MIN_DECIMALS, CNY_SYMBOL)
 }
 
-/** 官方参考价不乘倍率,按 1 USD = 6.7 CNY 折算后以人民币展示。 */
+/** 官方参考价不乘倍率,按系统配置的汇率折算后以人民币展示。 */
 function official(value: number | null | undefined): string {
   if (value == null) return '-'
-  return formatScaled(value * OFFICIAL_CNY_RATE, PER_MILLION, MIN_DECIMALS, CNY_SYMBOL)
+  return formatScaled(value * officialCnyRate.value, PER_MILLION, MIN_DECIMALS, CNY_SYMBOL)
 }
 
 /** 非 token 计费的单位后缀:按图片 → “/ 张”,按秒(视频) → “/ 秒”,按次 → “/ 次”。 */

@@ -361,6 +361,9 @@ type UpdateSettingsRequest struct {
 	ModelPlazaRequireAuth *bool   `json:"model_plaza_require_auth"`
 	ModelPlazaDescription *string `json:"model_plaza_description"`
 
+	// Model Plaza CNY display rate (CNY per 1 USD); display only, never affects billing
+	ModelPlazaCNYRate *float64 `json:"model_plaza_cny_rate"`
+
 	// Plugin management menu visibility switch; plugin runtime is unaffected.
 	PluginManagementEnabled *bool `json:"plugin_management_enabled"`
 
@@ -502,6 +505,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	var req UpdateSettingsRequest
 	if err := c.ShouldBindBodyWith(&req, binding.JSON); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	if req.ModelPlazaCNYRate != nil && !service.IsValidModelPlazaCNYRate(*req.ModelPlazaCNYRate) {
+		response.BadRequest(c, "Model plaza CNY rate must be greater than 0 and no more than 1000")
 		return
 	}
 	auditReq := settingsAuditRequest(req)
@@ -2016,6 +2023,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.ModelPlazaDescription
 		}(),
+		ModelPlazaCNYRate: func() float64 {
+			if req.ModelPlazaCNYRate != nil {
+				return *req.ModelPlazaCNYRate
+			}
+			return previousSettings.ModelPlazaCNYRate
+		}(),
 		PluginManagementEnabled: func() bool {
 			if req.PluginManagementEnabled != nil {
 				return *req.PluginManagementEnabled
@@ -2462,6 +2475,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		ModelPlazaEnabled:       updatedSettings.ModelPlazaEnabled,
 		ModelPlazaRequireAuth:   updatedSettings.ModelPlazaRequireAuth,
 		ModelPlazaDescription:   updatedSettings.ModelPlazaDescription,
+		ModelPlazaCNYRate:       updatedSettings.ModelPlazaCNYRate,
 		PluginManagementEnabled: updatedSettings.PluginManagementEnabled,
 
 		AffiliateEnabled: updatedSettings.AffiliateEnabled,

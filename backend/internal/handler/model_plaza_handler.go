@@ -103,6 +103,8 @@ type modelPlazaGroup struct {
 type modelPlazaResponse struct {
 	Description string            `json:"description"`
 	Groups      []modelPlazaGroup `json:"groups"`
+	// CNYRate 官方价（USD）折算人民币的展示汇率，仅用于展示，不参与计费。
+	CNYRate float64 `json:"cny_rate"`
 }
 
 // Get 返回模型广场数据。
@@ -157,6 +159,7 @@ func (h *ModelPlazaHandler) Get(c *gin.Context) {
 	out := toLocalizedModelPlazaGroups(visible, userRates, c.GetHeader("Accept-Language"))
 	response.Success(c, modelPlazaResponse{
 		Description: rt.Description,
+		CNYRate:     rt.CNYRate,
 		Groups:      out,
 	})
 }

@@ -84,6 +84,8 @@ export interface ModelPlazaGroup {
 export interface ModelPlazaResponse {
   /** 管理员配置的全局价格说明（Markdown）。 */
   description: string
+  /** 官方价(USD)折算人民币的展示汇率(系统配置,仅展示不参与计费);旧后端缺失时前端回落默认值。 */
+  cny_rate?: number
   groups: ModelPlazaGroup[]
 }
 

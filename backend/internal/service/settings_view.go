@@ -228,6 +228,9 @@ type SystemSettings struct {
 	ModelPlazaDescription   string `json:"model_plaza_description"`
 	PluginManagementEnabled bool   `json:"plugin_management_enabled"`
 
+	// Model Plaza CNY display rate (CNY per 1 USD, applied to official prices only)
+	ModelPlazaCNYRate float64 `json:"model_plaza_cny_rate"`
+
 	// Claude Code version check
 	MinClaudeCodeVersion string
 	MaxClaudeCodeVersion string

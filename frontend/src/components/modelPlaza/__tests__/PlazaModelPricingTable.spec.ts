@@ -50,6 +50,7 @@ function mountTable(
     videoRateMultiplier?: number | null
     peakWindow?: string
     peakRateMultiplier?: number | null
+    cnyRate?: number
   }
 ) {
   return mount(PlazaModelPricingTable, {
@@ -109,6 +110,30 @@ describe('PlazaModelPricingTable', () => {
     expect(cells[4].text()).toBe('¥20.10')
     // 实付输出 15 → ¥15.00,官方输出 15 × 6.7 = 100.5 → ¥100.50
     expect(cells[2].text()).toBe('¥15.00')
+    expect(cells[5].text()).toBe('¥100.50')
+  })
+
+  it('官方价格按系统配置的汇率折算,实付价格不受汇率影响', () => {
+    const wrapper = mountTable([tokenModel()], 1, null, { cnyRate: 7.2 })
+    const cells = wrapper.findAll('tbody td')
+    // 官方输入 3 × 7.2 = 21.6,官方输出 15 × 7.2 = 108
+    expect(cells[4].text()).toBe('¥21.60')
+    expect(cells[5].text()).toBe('¥108.00')
+    // 实付价仍是渠道单价 × 倍率,与汇率无关
+    expect(cells[1].text()).toBe('¥3.00')
+    expect(cells[2].text()).toBe('¥15.00')
+  })
+
+  it.each([
+    { name: '缺省(旧后端)', cnyRate: undefined },
+    { name: '0', cnyRate: 0 },
+    { name: '负数', cnyRate: -1 },
+    { name: 'NaN', cnyRate: Number.NaN },
+    { name: 'Infinity', cnyRate: Number.POSITIVE_INFINITY }
+  ])('汇率为$name时官方价回落默认汇率 6.7', ({ cnyRate }) => {
+    const wrapper = mountTable([tokenModel()], 1, null, { cnyRate })
+    const cells = wrapper.findAll('tbody td')
+    expect(cells[4].text()).toBe('¥20.10')
     expect(cells[5].text()).toBe('¥100.50')
   })
 

@@ -70,6 +70,8 @@ export default {
           requireAuthHint: 'When on, anonymous visitors are redirected to the login page; when off, the page is public and anonymous visitors only see non-exclusive groups.',
           priceDescription: 'Pricing notes (Markdown)',
           priceDescriptionHint: 'Rendered at the top of the plaza page. Use it for billing rules, exchange rates, promotions, etc.',
+          cnyRate: 'Official price exchange rate (1 USD = ? CNY)',
+          cnyRateHint: 'The Official Price column on the plaza converts USD to CNY at this rate. Default 6.7, range 0 to 1000. Display only; it does not affect actual billing.',
         },
         pluginManagement: {
           title: 'Plugin Management',

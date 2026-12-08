@@ -7365,6 +7365,23 @@
 
             <div v-if="form.model_plaza_enabled">
               <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                {{ t('admin.settings.features.modelPlaza.cnyRate') }}
+              </label>
+              <p class="mb-2 mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                {{ t('admin.settings.features.modelPlaza.cnyRateHint') }}
+              </p>
+              <input
+                v-model.number="form.model_plaza_cny_rate"
+                type="number"
+                min="0.01"
+                max="1000"
+                step="0.01"
+                class="input w-40 font-mono text-sm"
+              />
+            </div>
+
+            <div v-if="form.model_plaza_enabled">
+              <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
                 {{ t('admin.settings.features.modelPlaza.priceDescription') }}
               </label>
               <p class="mb-2 mt-0.5 text-xs text-gray-500 dark:text-gray-400">
@@ -10102,6 +10119,8 @@ const form = reactive<SettingsForm>({
   model_plaza_enabled: false,
   model_plaza_require_auth: false,
   model_plaza_description: '',
+  // 官方价折算人民币的展示汇率(默认 6.7,仅展示不参与计费)
+  model_plaza_cny_rate: 6.7,
   // Plugin management menu visibility; plugin runtime is unaffected.
   plugin_management_enabled: false,
   // Affiliate (邀请返利) feature switch
@@ -11849,6 +11868,8 @@ async function saveSettings() {
       model_plaza_enabled: form.model_plaza_enabled,
       model_plaza_require_auth: form.model_plaza_require_auth,
       model_plaza_description: form.model_plaza_description,
+      // 空值/非法值不提交,避免空字符串让后端解析失败;后端保持原值
+      model_plaza_cny_rate: Number(form.model_plaza_cny_rate) > 0 ? Number(form.model_plaza_cny_rate) : undefined,
       plugin_management_enabled: form.plugin_management_enabled,
       // Affiliate (邀请返利) feature switch
       affiliate_enabled: form.affiliate_enabled,

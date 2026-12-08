@@ -70,6 +70,8 @@ export default {
           requireAuthHint: '开启后未登录访问将跳转登录页；关闭则公开可见，匿名访客仅展示非专属分组。',
           priceDescription: '价格说明（Markdown）',
           priceDescriptionHint: '展示在模型广场页面顶部，可用于说明计费规则、汇率、优惠活动等。',
+          cnyRate: '官方价格汇率（1 USD = ? CNY）',
+          cnyRateHint: '模型广场「官方价格」列按此汇率由美元折算为人民币展示，默认 6.7，取值范围 0 ~ 1000。仅影响展示，不影响实际计费。',
         },
         pluginManagement: {
           title: '插件管理',
