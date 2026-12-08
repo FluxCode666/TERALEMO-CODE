@@ -65,6 +65,7 @@
         :video-rate-multiplier="group.video_rate_multiplier"
         :peak-window="peakWindow"
         :peak-rate-multiplier="group.peak_rate_multiplier"
+        :cny-rate="cnyRate"
       />
       <p v-else class="px-5 py-4 text-center text-sm text-gray-400 dark:text-dark-500">
         {{ t('modelPlaza.detail.noModels') }}
@@ -87,6 +88,8 @@ import { useAppStore } from '@/stores/app'
 
 const props = defineProps<{
   group: ModelPlazaGroup
+  /** 官方价折算人民币的展示汇率(系统配置),缺省时表格回落默认值。 */
+  cnyRate?: number
 }>()
 
 const { t } = useI18n()

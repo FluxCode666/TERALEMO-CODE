@@ -751,6 +751,8 @@ export interface SystemSettings {
   model_plaza_enabled: boolean;
   model_plaza_require_auth: boolean;
   model_plaza_description: string;
+  // 官方价折算人民币的展示汇率（1 USD = N CNY），仅影响模型广场展示，不参与计费
+  model_plaza_cny_rate: number;
   plugin_management_enabled: boolean;
 
   // Affiliate (邀请返利) feature switch
@@ -1064,6 +1066,7 @@ export interface UpdateSettingsRequest {
   model_plaza_enabled?: boolean;
   model_plaza_require_auth?: boolean;
   model_plaza_description?: string;
+  model_plaza_cny_rate?: number;
   plugin_management_enabled?: boolean;
 
   // Affiliate (邀请返利) feature switch

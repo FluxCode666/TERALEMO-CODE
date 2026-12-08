@@ -338,6 +338,9 @@ type SystemSettings struct {
 	ModelPlazaDescription   string `json:"model_plaza_description"`
 	PluginManagementEnabled bool   `json:"plugin_management_enabled"`
 
+	// 模型广场人民币折算汇率（1 USD = N CNY，仅用于官方价展示，不参与计费）
+	ModelPlazaCNYRate float64 `json:"model_plaza_cny_rate"`
+
 	// 风控中心功能开关
 	RiskControlEnabled bool `json:"risk_control_enabled"`
 
