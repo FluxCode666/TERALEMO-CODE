@@ -110,7 +110,14 @@ export default {
     created: '创建时间',
     copyToClipboard: '复制到剪贴板',
     copied: '已复制！',
-    importToCcSwitch: '导入到 CCS',
+    importMenu: {
+      trigger: '导入',
+      ccs: '导入到 CCS',
+      ccsDesc: '导入为 CC Switch 供应商配置',
+      magpie: '导入到 magpie',
+      magpieDesc: '添加为 magpie 供应商，各 Agent 可用'
+    },
+    magpieImportHint: '已打开 magpie 导入页面，请在 magpie 的确认对话框中粘贴您已保存的完整 Key。',
     enable: '启用',
     disable: '禁用',
     nameLabel: '名称',

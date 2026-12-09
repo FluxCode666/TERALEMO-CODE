@@ -378,15 +378,12 @@
                 <Icon name="terminal" size="sm" />
                 <span class="text-xs">{{ t('keys.useKey') }}</span>
               </button>
-              <!-- Import to CC Switch Button -->
-              <button
-                v-if="!publicSettings?.hide_ccs_import_button"
-                @click="importToCcswitch(row)"
-                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-900/20 dark:hover:text-blue-400"
-              >
-                <Icon name="upload" size="sm" />
-                <span class="text-xs">{{ t('keys.importToCcSwitch') }}</span>
-              </button>
+              <!-- Import Menu: CC Switch / magpie -->
+              <KeyImportMenu
+                :show-ccs="!publicSettings?.hide_ccs_import_button"
+                :show-magpie="true"
+                @select="(target) => handleImportSelect(row, target)"
+              />
               <!-- Toggle Status Button -->
               <button
                 @click="toggleKeyStatus(row)"
@@ -1222,6 +1219,7 @@ import CreatedKeyDialog from '@/components/keys/CreatedKeyDialog.vue'
 	import Icon from '@/components/icons/Icon.vue'
 	import UseKeyModal from '@/components/keys/UseKeyModal.vue'
 	import EndpointPopover from '@/components/keys/EndpointPopover.vue'
+	import KeyImportMenu, { type KeyImportTarget } from '@/components/keys/KeyImportMenu.vue'
 	import GroupBadge from '@/components/common/GroupBadge.vue'
 	import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
 	import type { ApiKey, Group, PublicSettings, SubscriptionType, GroupPlatform, UpdateApiKeyRequest } from '@/types'
@@ -1237,6 +1235,7 @@ import {
   buildCcSwitchImportDeeplink,
   type CcSwitchClientType
 } from '@/utils/ccswitchImport'
+import { buildMagpieImportUrl } from '@/utils/magpieImport'
 
 // Helper to format date for datetime-local input
 const formatDateTimeLocal = (isoDate: string): string => {
@@ -2043,6 +2042,30 @@ const resetRateLimitUsage = async () => {
     const errorMsg = error.response?.data?.detail || t('keys.failedToResetRateLimit')
     appStore.showError(errorMsg)
   }
+}
+
+const handleImportSelect = (row: ApiKey, target: KeyImportTarget) => {
+  if (target === 'magpie') {
+    importToMagpie(row)
+    return
+  }
+  importToCcswitch(row)
+}
+
+// magpie 的网页导入链接：已安装时打开 magpie 确认，未安装时引导下载；链接不带 Key，
+// 用户在 magpie 的确认对话框里粘贴创建时保存的完整 Key。
+const importToMagpie = (row: ApiKey) => {
+  const url = buildMagpieImportUrl({
+    baseUrl: publicSettings.value?.api_base_url || window.location.origin,
+    platform: row.group?.platform || 'anthropic',
+    siteName: (publicSettings.value?.site_name || 'sub2api').trim() || 'sub2api',
+    groupName: row.group?.name,
+    groupId: row.group?.id ?? row.group_id,
+    siteOrigin: window.location.origin,
+    siteLogo: publicSettings.value?.site_logo
+  })
+  window.open(url, '_blank', 'noopener,noreferrer')
+  appStore.showSuccess(t('keys.magpieImportHint'))
 }
 
 const importToCcswitch = (row: ApiKey) => {
