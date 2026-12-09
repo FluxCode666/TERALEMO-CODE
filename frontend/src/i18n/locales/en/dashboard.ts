@@ -110,7 +110,14 @@ export default {
     created: 'Created',
     copyToClipboard: 'Copy to clipboard',
     copied: 'Copied!',
-    importToCcSwitch: 'Import to CCS',
+    importMenu: {
+      trigger: 'Import',
+      ccs: 'Import to CCS',
+      ccsDesc: 'Import as a CC Switch provider',
+      magpie: 'Import to magpie',
+      magpieDesc: 'Add as a magpie provider for your agents'
+    },
+    magpieImportHint: 'Opened the magpie import page. Paste the full key you saved into the magpie confirmation dialog.',
     enable: 'Enable',
     disable: 'Disable',
     nameLabel: 'Name',
