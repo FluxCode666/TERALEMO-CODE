@@ -22,8 +22,15 @@ const concurrency = ref<OpsConcurrencyStatsResponse | null>(null)
 const availability = ref<OpsAccountAvailabilityStatsResponse | null>(null)
 const userConcurrency = ref<OpsUserConcurrencyStatsResponse | null>(null)
 
-// 用户视图开关
-const showByUser = ref(false)
+// 视图模式：default 按筛选条件自动选择维度；group 强制按分组查看在线情况；user 按用户查看
+type ViewMode = 'default' | 'group' | 'user'
+const viewMode = ref<ViewMode>('default')
+const showByUser = computed(() => viewMode.value === 'user')
+const showByGroup = computed(() => viewMode.value === 'group')
+
+function toggleViewMode(mode: Exclude<ViewMode, 'default'>) {
+  viewMode.value = viewMode.value === mode ? 'default' : mode
+}
 
 const realtimeEnabled = computed(() => {
   return (concurrency.value?.enabled ?? true) && (availability.value?.enabled ?? true)
@@ -37,6 +44,9 @@ function safeNumber(n: unknown): number {
 const displayDimension = computed<'platform' | 'group' | 'account' | 'user'>(() => {
   if (showByUser.value) {
     return 'user'
+  }
+  if (showByGroup.value) {
+    return 'group'
   }
   if (typeof props.groupIdFilter === 'number' && props.groupIdFilter > 0) {
     return 'account'
@@ -148,6 +158,10 @@ const groupRows = computed((): SummaryRow[] => {
       if (props.platformFilter && conc.platform !== props.platformFilter && avail.platform !== props.platformFilter) {
         return null
       }
+      // 已选分组时只显示该分组（账号可能同时属于其他分组）
+      if (typeof props.groupIdFilter === 'number' && props.groupIdFilter > 0 && gid !== String(props.groupIdFilter)) {
+        return null
+      }
 
       const totalAccounts = safeNumber(avail.total_accounts)
       const availableAccounts = safeNumber(avail.available_count)
@@ -172,7 +186,13 @@ const groupRows = computed((): SummaryRow[] => {
     })
     .filter((row): row is NonNullable<typeof row> => row !== null)
 
-  return rows.sort((a, b) => b.concurrency_percentage - a.concurrency_percentage)
+  return rows.sort((a, b) => {
+    // 无在线账号的分组优先显示
+    const aOffline = a.total_accounts > 0 && a.available_accounts === 0
+    const bOffline = b.total_accounts > 0 && b.available_accounts === 0
+    if (aOffline !== bOffline) return aOffline ? -1 : 1
+    return b.concurrency_percentage - a.concurrency_percentage
+  })
 })
 
 // 账号维度详细
@@ -293,7 +313,7 @@ watch(
   }
 )
 
-// 切换用户视图时重新加载数据
+// 切换用户视图时重新加载数据（分组视图与常规视图共用同一份数据）
 watch(
   () => showByUser.value,
   () => {
@@ -351,6 +371,20 @@ watch(
         {{ t('admin.ops.concurrency.title') }}
       </h3>
       <div class="flex items-center gap-2">
+        <!-- 分组视图切换按钮 -->
+        <button
+          class="flex items-center justify-center rounded-lg px-2 py-1 transition-colors"
+          :class="showByGroup
+            ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
+            : 'bg-gray-100 text-gray-500 hover:bg-gray-200 hover:text-gray-700 dark:bg-dark-700 dark:text-gray-400 dark:hover:bg-dark-600 dark:hover:text-gray-300'"
+          :title="showByGroup ? t('admin.ops.concurrency.switchToPlatform') : t('admin.ops.concurrency.switchToGroup')"
+          data-testid="ops-concurrency-group-toggle"
+          @click="toggleViewMode('group')"
+        >
+          <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
+          </svg>
+        </button>
         <!-- 用户视图切换按钮 -->
         <button
           class="flex items-center justify-center rounded-lg px-2 py-1 transition-colors"
@@ -358,7 +392,8 @@ watch(
             ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
             : 'bg-gray-100 text-gray-500 hover:bg-gray-200 hover:text-gray-700 dark:bg-dark-700 dark:text-gray-400 dark:hover:bg-dark-600 dark:hover:text-gray-300'"
           :title="showByUser ? t('admin.ops.concurrency.switchToPlatform') : t('admin.ops.concurrency.switchToUser')"
-          @click="showByUser = !showByUser"
+          data-testid="ops-concurrency-user-toggle"
+          @click="toggleViewMode('user')"
         >
           <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
@@ -471,8 +506,8 @@ watch(
 
           <!-- 统计信息 -->
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px]">
-            <!-- 账号统计 -->
-            <div class="flex items-center gap-1">
+            <!-- 在线账号统计 -->
+            <div class="flex items-center gap-1" :title="t('admin.ops.concurrency.onlineTooltip')">
               <svg class="h-3 w-3 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path
                   stroke-linecap="round"
@@ -481,8 +516,12 @@ watch(
                   d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"
                 />
               </svg>
+              <span class="text-gray-500 dark:text-gray-400">{{ t('admin.ops.concurrency.online') }}</span>
               <span class="text-gray-600 dark:text-gray-300">
-                <span class="font-bold text-green-600 dark:text-green-400">{{ row.available_accounts }}</span
+                <span
+                  class="font-bold"
+                  :class="row.total_accounts > 0 && row.available_accounts === 0 ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'"
+                >{{ row.available_accounts }}</span
                 >/{{ row.total_accounts }}
               </span>
               <span class="text-gray-400 dark:text-gray-500">{{ row.availability_percentage }}%</span>
