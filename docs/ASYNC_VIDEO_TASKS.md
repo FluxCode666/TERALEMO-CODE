@@ -19,6 +19,30 @@
 
 协议是账号凭据 `credentials.video_protocol` 的属性，允许值为 `seedance`、`gemini` 和 `minimax`；未填写时使用 Seedance。三种协议分别使用原生请求入口，按协议筛选可用账号。MiniMax v2 账号也接受旧客户端的 prompt／首尾帧字段，并转为 content；不在不同视频厂商之间转换请求。视频生成不依赖图片生成权限。原 OpenAI 平台中启用 Seedance 能力的账号继续可用，不会自动迁移到新平台。
 
+## Seedance 上游接口格式（OpenAI Videos 中转）
+
+Seedance 协议的 Video 平台账号可在凭据 `credentials.seedance_upstream_api` 中选择上游接口格式：`ark`（默认，省略即是）或 `openai_videos`。后者用于 dramaya 这类 OpenAI 风格的异步视频队列（`POST /v1/videos`、`GET/DELETE /v1/videos/{id}`）。用户仍然只按 Ark 协议调用本站 `/api/v3/contents/generations/tasks`，网关负责双向转换；原 OpenAI 平台启用 Seedance 能力的账号始终使用 Ark。
+
+配置要求：必须填写上游 Base URL（没有默认地址，可填 origin 或含 `/v1` 的基址，例如 `https://video.dramaya.us/v1`）；模型映射填写上游目录返回的精确型号 ID（如 `seedance2.0-A`，大小写敏感）。上游不返回 token 用量，所以必须为模型配置按秒或按次视频价格，不使用 completion tokens 兜底；成功结算优先使用上游返回的时长，未返回时按提交时冻结的时长计费。
+
+请求转换（Ark → 上游）：各型号要求的字段名不同（例如 `seedance2.0-a` 用 `duration`、`seedance-2-0-hc` 用 `duration_seconds`、`seedance2.5-720-*` 用 `seconds`），上游也按这些字段核对报价，填错会返回 `brand_video_quote_unavailable`。因此网关提交前读取该上游 Key 的 `GET /v1/media/models` 目录（按账号缓存 5 分钟），按映射后型号声明的 `inputs` 与 `references` 生成请求；目录读取失败或型号不在目录中时，使用下表的通用字段。
+
+| Ark 字段 | 上游字段 |
+| --- | --- |
+| `content[]` 中的 text（多段以换行连接） | `prompt`；文本里的 `--ratio`、`--seed`、`--wm` 等弱参数会被移除，并按强参数处理 |
+| `duration`（网关规范化后的整数秒） | 型号声明的 `duration`／`seconds`／`duration_seconds`；通用为 `duration` |
+| `resolution` | `resolution` |
+| `ratio` | `aspect_ratio`；按型号枚举改写写法，例如 Ark 的 `adaptive` 对 A 渠道写成 `Auto` |
+| `generate_audio`、`seed`、`watermark`、`camera_fixed` | 仅在型号声明对应输入时传递（`camera_fixed` 对应 `camera_movement`）；未声明则丢弃，因为上游会拒绝未声明参数 |
+| `image_url` + `first_frame`／`last_frame` | `references[]`，`type=image`，角色不变；型号未声明首帧／尾帧时返回 400 |
+| `image_url` + `reference_image` | `references[]`，`role=reference`；型号声明了 URL 数组字段（如 `reference_images`）时改写到该字段 |
+| 唯一一张且没有 role 的图片 | 型号声明首帧时视为 `first_frame`（Ark 图生视频语义），否则视为参考图 |
+| `video_url`／`audio_url` | `references[]`，`role=reference`，或型号声明的 `reference_audios` 等字段；型号不支持该类素材时返回 400 |
+
+素材只接受 HTTPS URL 或 base64 data URL；data URL 会先上传到上游 `POST /v1/files`，再用返回的 HTTPS 链接引用（上游对未进入任务的素材有闲置清理）。上传失败时不会提交视频任务，预占立即释放。其余上游不支持的 Ark 字段会被丢弃。以下 Ark 功能在该格式下不可用，混合账号池会改选其它 Ark 账号，否则返回 400：智能时长 `-1`、`frames`、样片 `draft`／`draft_task`、`callback_url`、`return_last_frame`、没有文本提示词的请求。每次创建都携带新的 `Idempotency-Key`，创建请求不自动重试。
+
+响应转换（上游 → Ark）：创建返回 HTTP 200 `{"id":"..."}`；查询按 Ark 任务结构返回 `id`、`model`、`status`、`content.video_url`、`error.code/message`，以及上游提供时的 `resolution`、`ratio`、`duration`、`seed`、`created_at`、`updated_at`（兼容上游的 `createdAt`／`updatedAt`）；上游内部任务号、进度等非 Ark 字段不返回。状态映射：`queued`／`pending` → `queued`；`running`／`processing`／`in_progress`／`cancel_requested` → `running`；`completed` → `succeeded`；`failed`、`cancelled`、`expired` 不变。视频链接取 `video_url`，没有时取 `data[0].url`。错误响应保留 HTTP 状态并转为 `{"error":{"code","message","type"}}`；上游以字符串 `error` 或 `code/message` 表示、且没有任务 ID 的完整 JSON 错误，视为明确拒绝并释放预占。取消调用上游 `DELETE /v1/videos/{id}`，204 原样返回，有正文时同样转为 Ark 任务结构。隐藏上游视频链接、异步任务目录、后台对账、内容下载与连接测试均沿用 Seedance 既有流程。
+
 ## 上游账号能力配置
 
 Video 平台账号可在 `credentials` 中声明实际上游支持的分辨率和时长，适用于 Seedance、Gemini 和 MiniMax v1/v2。三个字段均可省略；全部省略时保留既有型号能力表与默认值。Grok 账号和原 OpenAI 平台的 Seedance 账号不启用这些字段。

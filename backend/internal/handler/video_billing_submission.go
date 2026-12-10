@@ -61,6 +61,8 @@ func (h *OpenAIGatewayHandler) forwardReservedVideo(c *gin.Context, ctx context.
 	inbound := GetInboundEndpoint(c)
 	upstream := inbound
 	switch {
+	case endpoint.IsSeedance() && account.SeedanceUsesOpenAIVideos():
+		upstream = service.EndpointOpenAIVideosCreate
 	case endpoint.IsSeedance():
 		upstream = EndpointSeedanceTasks
 	case endpoint.IsGeminiVideo():
@@ -93,7 +95,7 @@ func (h *OpenAIGatewayHandler) forwardReservedVideo(c *gin.Context, ctx context.
 			defer cancel()
 			notSent := writes.DefinitelyNotSent()
 			upstreamBody, complete := writes.RejectionBody()
-			if confirmedRejection || (complete && videoExplicitUpstreamRejection(endpoint, upstreamBody)) || notSent {
+			if confirmedRejection || (complete && videoExplicitUpstreamRejectionForAccount(endpoint, account, upstreamBody)) || notSent {
 				reason := "upstream explicitly rejected creation"
 				if notSent {
 					reason = "upstream request not sent"
@@ -211,6 +213,15 @@ func videoSubmissionErrorDetails(c *gin.Context, err error) (int, string, string
 		return billingErrorDetailsForContext(c, err)
 	}
 	return http.StatusBadGateway, "upstream_error", "Video submission failed; an uncertain submission retains its reservation for review", 0
+}
+
+// OpenAI-style Seedance upstreams may report errors as plain strings; their
+// rejection evidence is checked before conversion to the Ark error shape.
+func videoExplicitUpstreamRejectionForAccount(endpoint service.GrokMediaEndpoint, account *service.Account, body []byte) bool {
+	if endpoint.IsSeedance() && account.SeedanceUsesOpenAIVideos() {
+		return service.OpenAIVideosExplicitRejection(body)
+	}
+	return videoExplicitUpstreamRejection(endpoint, body)
 }
 
 // A completed native HTTP rejection is independent of HTTP response forwarding.

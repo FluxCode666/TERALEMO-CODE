@@ -296,6 +296,7 @@
 
       <ImageProtocolField v-if="form.platform === 'image'" id="create-image-protocol" v-model="imageProtocol" />
       <VideoProtocolField v-if="form.platform === 'video'" id="create-video-protocol" v-model="videoProtocol" />
+      <SeedanceUpstreamApiField v-if="form.platform === 'video' && videoProtocol === 'seedance'" id="create-seedance-upstream-api" v-model="seedanceUpstreamApi" />
       <VideoPrivacyField v-if="form.platform === 'video'" id="create-video-hide-upstream-url" v-model="hideVideoUpstreamURL" />
       <VideoCapabilityField
         v-if="form.platform === 'video'"
@@ -4158,7 +4159,8 @@ import ImageProtocolField from './ImageProtocolField.vue'
 import VideoProtocolField from './VideoProtocolField.vue'
 import VideoPrivacyField from './VideoPrivacyField.vue'
 import VideoCapabilityField from './VideoCapabilityField.vue'
-import { videoBaseURL, switchVideoBaseURL } from '@/utils/videoProtocol'
+import { videoBaseURL, switchVideoBaseURL, applySeedanceUpstreamApi, switchSeedanceUpstreamBaseURL } from '@/utils/videoProtocol'
+import SeedanceUpstreamApiField from './SeedanceUpstreamApiField.vue'
 import { imageBaseURL, switchImageBaseURL, imageApiKeyPlaceholder } from '@/utils/imageProtocol'
 import { applyVideoCapabilities, validateVideoDurations } from '@/utils/videoCapabilities'
 import { ref, reactive, computed, watch } from 'vue'
@@ -4453,10 +4455,18 @@ const apiKeyValue = ref('')
 const videoProtocol = ref('seedance')
 const imageProtocol = ref('openai')
 const hideVideoUpstreamURL = ref(true)
+const seedanceUpstreamApi = ref('ark')
 const videoResolutions = ref<string[]>([])
 const videoMinDuration = ref('')
 const videoMaxDuration = ref('')
-watch(videoProtocol, value => { if (form.platform === 'video') apiKeyBaseUrl.value = switchVideoBaseURL(apiKeyBaseUrl.value, value) })
+watch(videoProtocol, value => {
+  if (form.platform !== 'video') return
+  if (value !== 'seedance') seedanceUpstreamApi.value = 'ark'
+  apiKeyBaseUrl.value = switchVideoBaseURL(apiKeyBaseUrl.value, value)
+})
+watch(seedanceUpstreamApi, value => {
+  if (form.platform === 'video' && videoProtocol.value === 'seedance') apiKeyBaseUrl.value = switchSeedanceUpstreamBaseURL(apiKeyBaseUrl.value, value)
+})
 watch(imageProtocol, value => {
   if (form.platform !== 'image') return
   apiKeyBaseUrl.value = switchImageBaseURL(apiKeyBaseUrl.value, value)
@@ -5717,6 +5727,7 @@ const resetForm = () => {
   apiKeyBaseUrl.value = 'https://api.anthropic.com'
   apiKeyValue.value = ''
   hideVideoUpstreamURL.value = true
+  seedanceUpstreamApi.value = 'ark'
   videoResolutions.value = []
   videoMinDuration.value = ''
   videoMaxDuration.value = ''
@@ -6196,6 +6207,10 @@ const handleSubmit = async () => {
   }
 
   if (form.platform === 'video') {
+    if (videoProtocol.value === 'seedance' && seedanceUpstreamApi.value === 'openai_videos' && !apiKeyBaseUrl.value.trim()) {
+      appStore.showError(t('videoAccounts.seedanceUpstreamApiBaseUrlRequired'))
+      return
+    }
     const durationError = validateVideoDurations(videoMinDuration.value, videoMaxDuration.value)
     if (durationError) {
       appStore.showError(t(`admin.accounts.videoCapability.${durationError}`))
@@ -6230,6 +6245,7 @@ const handleSubmit = async () => {
   if (form.platform === 'video') {
     credentials.video_protocol = videoProtocol.value
     credentials.hide_video_upstream_url = hideVideoUpstreamURL.value
+    applySeedanceUpstreamApi(credentials, videoProtocol.value, seedanceUpstreamApi.value)
     applyVideoCapabilities(credentials, videoResolutions.value, videoMinDuration.value, videoMaxDuration.value, 'create')
   }
   if (form.platform === 'gemini' && isOfficialGeminiBaseUrl(apiKeyBaseUrl.value)) {
