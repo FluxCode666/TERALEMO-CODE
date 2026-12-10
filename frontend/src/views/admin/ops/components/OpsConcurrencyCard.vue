@@ -187,11 +187,12 @@ const groupRows = computed((): SummaryRow[] => {
     .filter((row): row is NonNullable<typeof row> => row !== null)
 
   return rows.sort((a, b) => {
-    // 无在线账号的分组优先显示
-    const aOffline = a.total_accounts > 0 && a.available_accounts === 0
-    const bOffline = b.total_accounts > 0 && b.available_accounts === 0
-    if (aOffline !== bOffline) return aOffline ? -1 : 1
-    return b.concurrency_percentage - a.concurrency_percentage
+    // 按在线账号数倒序，其次账号总数、并发占用倒序
+    return (
+      b.available_accounts - a.available_accounts ||
+      b.total_accounts - a.total_accounts ||
+      b.concurrency_percentage - a.concurrency_percentage
+    )
   })
 })
 

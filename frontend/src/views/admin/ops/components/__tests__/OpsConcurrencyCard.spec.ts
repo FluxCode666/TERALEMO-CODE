@@ -73,8 +73,8 @@ describe('OpsConcurrencyCard', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('admin.ops.concurrency.byGroup')
-    // 无在线账号的分组排在最前
-    expect(rowNames(wrapper)).toEqual(['Claude 备用', 'GPT 主力'])
+    // 按在线账号数倒序
+    expect(rowNames(wrapper)).toEqual(['GPT 主力', 'Claude 备用'])
     expect(wrapper.text()).toContain('admin.ops.concurrency.online')
     expect(wrapper.text()).toContain('0/2')
     expect(wrapper.text()).toContain('4/5')
