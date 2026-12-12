@@ -190,6 +190,10 @@ func (s *OpenAIGatewayService) writeImagePlatformError(c *gin.Context, err error
 			typed = sanitizeImageAccountError(account, typed)
 		}
 	}
+	if c.GetBool(GoogleErrorFormatContextKey) {
+		writeGoogleImageError(c, typed)
+		return typed
+	}
 	c.Header("Content-Type", "application/json")
 	c.Data(typed.HTTPStatus, "application/json", typed.OpenAIErrorBody())
 	MarkResponseCommitted(c)

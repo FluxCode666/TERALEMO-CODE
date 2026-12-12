@@ -2060,10 +2060,16 @@ func (a *Account) openAIEndpointCapabilitySet() (map[string]bool, bool) {
 
 func (a *Account) SupportsOpenAIImageCapability(capability OpenAIImagesCapability) bool {
 	if a.Platform == PlatformImage {
+		if capability == OpenAIImagesCapabilityGeminiNative {
+			return a.Type == AccountTypeAPIKey && a.ImageProtocol() == ImageProtocolGemini
+		}
 		return a.Type == AccountTypeAPIKey
 	}
 	if capability == "" {
 		return true
+	}
+	if capability == OpenAIImagesCapabilityGeminiNative {
+		return false
 	}
 	if !a.IsOpenAI() {
 		return false

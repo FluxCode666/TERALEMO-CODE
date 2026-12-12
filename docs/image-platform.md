@@ -1,6 +1,6 @@
 # Image 平台
 
-Image 是独立的生图平台，账号仅支持 API Key。客户端统一使用 OpenAI Images API，账号的上游协议由凭证选择：
+Image 是独立的生图平台，账号仅支持 API Key。客户端默认使用 OpenAI Images API，账号的上游协议由凭证选择；上游协议为 `gemini` 的分组也接受谷歌原生 Gemini 协议（见下文「谷歌原生协议」）：
 
 | 凭证字段 | 说明 |
 | --- | --- |
@@ -19,6 +19,26 @@ Image 是独立的生图平台，账号仅支持 API Key。客户端统一使用
 - 同时支持不带 `/v1` 的根路径别名。批量 Images API 暂不支持 Image 分组。
 
 OpenAI 协议复用 API Key Images 转发；Gemini 中 `imagen-` 开头的映射模型走 `:predict`，其他走 `:generateContent`；Grok 走 xAI Images API。创作页对 Image 平台使用 `protocol=openai` 请求格式，模型来自账号映射或协议默认目录。组合分组可显式将 Images 路由指向 `image`；异步提交和创作页当前要求具体的 Image 分组。
+
+## 谷歌原生协议
+
+Image 分组同时接受谷歌原生协议，客户端可直接用 Google SDK 或原生 HTTP 请求：
+
+- `POST /v1beta/models/{model}:generateContent`
+- `POST /v1beta/models/{model}:streamGenerateContent`（`alt=sse` 时返回单个 SSE 事件，否则返回只含一个元素的 JSON 数组；上游仍按一次性出图调用，不是真流式）
+- `POST /v1beta/models/{model}:predict`（仅 Imagen 模型，`generateContent` 调 Imagen 或 `predict` 调 Gemini 图片模型返回 400）
+- `GET /v1beta/models`、`GET /v1beta/models/{model}`：列出分组内 Gemini 协议图片账号可服务的模型及方法，受分组模型白名单过滤
+
+调度只考虑该分组中上游协议为 `gemini` 的 Image 账号；分组只有其他协议账号时返回 Google 格式错误。鉴权沿用 `/v1beta` 的 `x-goog-api-key`（或 `key` 查询参数）。
+
+请求体原样转发，只以 URL 作为模型名的唯一来源（请求体里的 `model` 字段会被忽略）；camelCase 与 snake_case 写法都接受，但同一字段两种写法同时出现返回 400。字段消费在转发前完成，因此嵌套配置重复出现时，计费读取的是实际转发的那一份。以下字段会被拒绝：
+
+- `cachedContent`：缓存资源绑定上游账号，不能跨账号使用
+- 任意 `contents` / `systemInstruction` part 中的 `fileData`：Files API 资源只属于一个上游 key，换号会失败并可能误判账号异常；参考图请用 `inlineData`
+
+计费：按上游实际返回的最终图片数（不含思考中间图）× `generationConfig.imageConfig.imageSize`（Imagen 为 `parameters.sampleImageSize`）档位；未写按 1K，写了模型不支持的档位返回 400。Imagen 的 `parameters.sampleCount` 不写时按 4 张预估预留，实际按返回张数计费。除按张计费外，还按模型输入 token 价（含缓存读取）乘分组 token 倍率计费；上游没返回图片（含安全拦截、只有文字）时返回错误且不计费。上游 400 仅当 Google 返回结构化 `API_KEY_INVALID` 才视为账号问题，`INVALID_ARGUMENT` 文案里的客户端字段名不会导致账号冷却。
+
+`streamGenerateContent` 与非流式请求共用同一条转发、余额预留、换号和用量记录路径；单次只调一次上游，`candidateCount` 大于 1 时按响应实际返回的张数计费。
 
 ## 同步上游模型
 
