@@ -28,6 +28,7 @@
 
       <ImageProtocolField v-if="account.platform === 'image'" id="edit-image-protocol" v-model="editImageProtocol" />
       <VideoProtocolField v-if="account.platform === 'video'" id="edit-video-protocol" v-model="editVideoProtocol" />
+      <SeedanceUpstreamApiField v-if="account.platform === 'video' && editVideoProtocol === 'seedance'" id="edit-seedance-upstream-api" v-model="editSeedanceUpstreamApi" />
       <VideoPrivacyField v-if="account.platform === 'video'" id="edit-video-hide-upstream-url" v-model="editHideVideoUpstreamURL" />
       <VideoCapabilityField
         v-if="account.platform === 'video'"
@@ -3258,9 +3259,10 @@
 <script setup lang="ts">
 import ImageProtocolField from './ImageProtocolField.vue'
 import VideoProtocolField from './VideoProtocolField.vue'
+import SeedanceUpstreamApiField from './SeedanceUpstreamApiField.vue'
 import VideoPrivacyField from './VideoPrivacyField.vue'
 import VideoCapabilityField from './VideoCapabilityField.vue'
-import { videoBaseURL, switchVideoBaseURL, resolveVideoProtocol } from '@/utils/videoProtocol'
+import { videoBaseURL, switchVideoBaseURL, resolveVideoProtocol, resolveSeedanceUpstreamApi, applySeedanceUpstreamApi, switchSeedanceUpstreamBaseURL } from '@/utils/videoProtocol'
 import { imageBaseURL, switchImageBaseURL, resolveImageProtocol, imageApiKeyPlaceholder } from '@/utils/imageProtocol'
 import { applyVideoCapabilities, normalizeVideoResolutions, readVideoDuration, validateVideoDurations } from '@/utils/videoCapabilities'
 import { ref, reactive, computed, watch, nextTick, onMounted } from 'vue'
@@ -3527,6 +3529,9 @@ const submitting = ref(false)
 const editBaseUrl = ref('https://api.anthropic.com')
 const editApiKey = ref('')
 const editVideoProtocol = ref('seedance')
+const editSeedanceUpstreamApi = ref('ark')
+// 回填凭据时不触发地址切换，只响应管理员手动修改
+let editSeedanceUpstreamApiLoading = false
 const editImageProtocol = ref('openai')
 // 按账号 id 同步使用已保存的协议；表单里改了协议但还没保存时，禁用同步避免拿旧协议的列表。
 // 同步上下文：账号 + 当前表单协议，切协议后进行中的同步会被选择器丢弃。
@@ -3578,7 +3583,15 @@ const editVideoMaxDuration = ref('')
 // 不在提交时隐式写入；记录初始值用于脏检测。
 let editHideVideoUpstreamURLHadKey = false
 let editHideVideoUpstreamURLInitial = false
-watch(editVideoProtocol, value => { if (props.account?.platform === 'video') editBaseUrl.value = switchVideoBaseURL(editBaseUrl.value, value) })
+watch(editVideoProtocol, value => {
+  if (props.account?.platform !== 'video') return
+  if (value !== 'seedance') editSeedanceUpstreamApi.value = 'ark'
+  editBaseUrl.value = switchVideoBaseURL(editBaseUrl.value, value)
+})
+watch(editSeedanceUpstreamApi, value => {
+  if (editSeedanceUpstreamApiLoading || props.account?.platform !== 'video' || editVideoProtocol.value !== 'seedance') return
+  editBaseUrl.value = switchSeedanceUpstreamBaseURL(editBaseUrl.value, value)
+})
 
 // 视频平台 API Key 占位符随协议变化（Gemini 是 AIza 系，MiniMax 是 JWT，Ark 用通用 sk 提示）
 const videoApiKeyPlaceholder = computed(() => {
@@ -4647,6 +4660,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   if (newAccount.type === 'apikey' && newAccount.credentials) {
     const credentials = newAccount.credentials as Record<string, unknown>
     editVideoProtocol.value = resolveVideoProtocol(credentials.video_protocol)
+    editSeedanceUpstreamApiLoading = true
+    editSeedanceUpstreamApi.value = resolveSeedanceUpstreamApi(credentials.seedance_upstream_api)
+    void nextTick(() => { editSeedanceUpstreamApiLoading = false })
     editImageProtocol.value = resolveImageProtocol(credentials.image_protocol)
     imageProtocolConfirmed = false
     editHideVideoUpstreamURL.value = credentials.hide_video_upstream_url === true
@@ -5465,6 +5481,10 @@ const handleSubmit = async () => {
   imageProtocolConfirmed = false
 
   if (props.account.platform === 'video' && props.account.type === 'apikey') {
+    if (editVideoProtocol.value === 'seedance' && editSeedanceUpstreamApi.value === 'openai_videos' && !editBaseUrl.value.trim()) {
+      appStore.showError(t('videoAccounts.seedanceUpstreamApiBaseUrlRequired'))
+      return
+    }
     const durationError = validateVideoDurations(editVideoMinDuration.value, editVideoMaxDuration.value)
     if (durationError) {
       appStore.showError(t(`admin.accounts.videoCapability.${durationError}`))
@@ -5512,6 +5532,7 @@ const handleSubmit = async () => {
       }
       if (props.account.platform === 'video') {
         newCredentials.video_protocol = editVideoProtocol.value
+        applySeedanceUpstreamApi(newCredentials, editVideoProtocol.value, editSeedanceUpstreamApi.value)
         // 隐私开关：原凭据没有该键且用户未改动时保持缺省，不隐式写入
         if (editHideVideoUpstreamURLHadKey || editHideVideoUpstreamURL.value !== editHideVideoUpstreamURLInitial) {
           newCredentials.hide_video_upstream_url = editHideVideoUpstreamURL.value

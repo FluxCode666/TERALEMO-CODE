@@ -165,6 +165,18 @@ func normalizeSeedanceSubmission(body []byte, mappedModel string, account *Accou
 	if err != nil {
 		return nil, info, err
 	}
+	openAIVideos := account != nil && account.SeedanceUsesOpenAIVideos()
+	if openAIVideos {
+		// OpenAI-style queues take whole seconds only: no smart duration, frames,
+		// drafts or callbacks. Incompatible requests may use another account.
+		requested := duration
+		if !specified {
+			requested = SeedanceDefaultDurationSeconds
+		}
+		if err := validateSeedanceOpenAIVideosRequest(originalBody, requested, frames); err != nil {
+			return nil, info, seedanceAccountLimitError(account, err)
+		}
+	}
 	minDuration, maxDuration, smart, framesSupported := seedanceModelTiming(mappedModel)
 	if frames > 0 {
 		if !framesSupported {
@@ -193,7 +205,7 @@ func normalizeSeedanceSubmission(body []byte, mappedModel string, account *Accou
 	} else {
 		if !specified {
 			duration = SeedanceDefaultDurationSeconds
-			if strings.Contains(strings.ToLower(mappedModel), "seedance-2-5") || strings.Contains(strings.ToLower(mappedModel), "seedance-2.5") {
+			if !openAIVideos && (strings.Contains(strings.ToLower(mappedModel), "seedance-2-5") || strings.Contains(strings.ToLower(mappedModel), "seedance-2.5")) {
 				duration = -1
 			}
 		}
