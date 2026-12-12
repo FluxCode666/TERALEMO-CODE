@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -26,11 +25,6 @@ const (
 )
 
 var (
-	ErrAdminComplianceAcknowledgementRequired = infraerrors.New(
-		http.StatusLocked,
-		"ADMIN_COMPLIANCE_ACK_REQUIRED",
-		"administrator compliance acknowledgement is required",
-	)
 	ErrAdminComplianceInvalidPhrase = infraerrors.BadRequest(
 		"ADMIN_COMPLIANCE_INVALID_PHRASE",
 		"confirmation phrase does not match",
@@ -89,9 +83,11 @@ func adminComplianceAcknowledgementKey(adminUserID int64) string {
 	return settingKeyAdminComplianceAcknowledgement + ":" + strconv.FormatInt(adminUserID, 10)
 }
 
+// GetAdminComplianceStatus reports the compliance document and any recorded
+// acknowledgement. The acknowledgement is not required to use the admin panel
+// in this deployment, so Required is always false.
 func (s *SettingService) GetAdminComplianceStatus(ctx context.Context, adminUserID int64) (*AdminComplianceStatus, error) {
 	status := &AdminComplianceStatus{
-		Required:       true,
 		Version:        AdminComplianceVersion,
 		DocumentPathZH: AdminComplianceDocumentPathZH,
 		DocumentPathEN: AdminComplianceDocumentPathEN,
@@ -117,18 +113,9 @@ func (s *SettingService) GetAdminComplianceStatus(ctx context.Context, adminUser
 		return status, nil
 	}
 	if ack.Version == AdminComplianceVersion {
-		status.Required = false
 		status.Acknowledgement = &ack
 	}
 	return status, nil
-}
-
-func (s *SettingService) IsAdminComplianceAcknowledged(ctx context.Context, adminUserID int64) (bool, error) {
-	status, err := s.GetAdminComplianceStatus(ctx, adminUserID)
-	if err != nil {
-		return false, err
-	}
-	return status != nil && !status.Required, nil
 }
 
 func (s *SettingService) AcceptAdminCompliance(ctx context.Context, input AdminComplianceAcceptInput) (*AdminComplianceStatus, error) {
