@@ -252,6 +252,9 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 			cost = &CostBreakdown{BillingMode: string(BillingModeImage)}
 		} else {
 			cost = s.calculateOpenAIImageCost(ctx, billingModel, apiKey, result, imageMultiplier)
+			if result.BillImageInputTokens {
+				addImageInputTokenCost(cost, s.imageInputTokenCost(ctx, apiKey, result, billingModels, tokens, multiplier))
+			}
 		}
 	} else {
 		cost, err = s.calculateOpenAIRecordUsageCost(

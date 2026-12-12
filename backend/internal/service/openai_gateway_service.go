@@ -282,8 +282,11 @@ type OpenAIForwardResult struct {
 	FirstTokenMs          *int
 	ClientDisconnect      bool
 	ImageCount            int
-	ImageSize             string
-	ImageInputSize        string
+	// BillImageInputTokens adds the input-token cost to the per-image cost on
+	// image groups (native Gemini requests carry client-controlled context).
+	BillImageInputTokens bool
+	ImageSize            string
+	ImageInputSize       string
 	// ImagePlanSizeTier is the actual resolution selected by imagecompat.
 	ImagePlanSizeTier  string
 	ImageOutputSize    string

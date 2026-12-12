@@ -357,15 +357,32 @@ func RegisterGatewayRoutes(
 	gemini.Use(compositeGeminiTarget)
 	gemini.Use(requireGroupGoogle)
 	{
-		gemini.GET("/models", h.Gateway.GeminiV1BetaListModels)
-		gemini.GET("/models/:model", h.Gateway.GeminiV1BetaGetModel)
-		// Gin treats ":" as a param marker, but Gemini uses "{model}:{action}" in the same segment.
-		gemini.POST("/models/*modelAction", func(c *gin.Context) {
-			if getGroupPlatform(c) == service.PlatformVideo {
-				h.OpenAIGateway.GeminiVideoTasks(c)
+		// Image groups accept the native Gemini image protocol and are served by
+		// their Gemini-protocol image accounts.
+		gemini.GET("/models", func(c *gin.Context) {
+			if getGroupPlatform(c) == service.PlatformImage {
+				h.OpenAIGateway.ImagePlatformGeminiModels(c)
 				return
 			}
-			h.Gateway.GeminiV1BetaModels(c)
+			h.Gateway.GeminiV1BetaListModels(c)
+		})
+		gemini.GET("/models/:model", func(c *gin.Context) {
+			if getGroupPlatform(c) == service.PlatformImage {
+				h.OpenAIGateway.ImagePlatformGeminiModel(c)
+				return
+			}
+			h.Gateway.GeminiV1BetaGetModel(c)
+		})
+		// Gin treats ":" as a param marker, but Gemini uses "{model}:{action}" in the same segment.
+		gemini.POST("/models/*modelAction", func(c *gin.Context) {
+			switch getGroupPlatform(c) {
+			case service.PlatformVideo:
+				h.OpenAIGateway.GeminiVideoTasks(c)
+			case service.PlatformImage:
+				h.OpenAIGateway.ImagePlatformGeminiNative(c)
+			default:
+				h.Gateway.GeminiV1BetaModels(c)
+			}
 		})
 		gemini.GET("/models/:model/operations/:operation", h.OpenAIGateway.GeminiVideoTasks)
 		// 显式上下文缓存：网关自管资源 ID 与账号绑定，list/get 只读本地记录。

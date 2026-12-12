@@ -16,8 +16,9 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// Shared media admission and lookup errors must retain the entry protocol.
-const geminiVideoErrorFormatKey = "gemini_video_error_format"
+// Shared media admission and lookup errors must retain the entry protocol
+// (Gemini video tasks and native Gemini image requests).
+const geminiVideoErrorFormatKey = service.GoogleErrorFormatContextKey
 
 // NativeVideoContent serves an owned task's bytes, never an upstream redirect.
 func (h *OpenAIGatewayHandler) NativeVideoContent(c *gin.Context) {

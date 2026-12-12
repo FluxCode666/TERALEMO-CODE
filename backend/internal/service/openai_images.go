@@ -62,6 +62,8 @@ const (
 	OpenAIImagesCapabilityNative OpenAIImagesCapability = "images-native"
 	// Compatible provider models require the API-key Images passthrough path.
 	OpenAIImagesCapabilityAPIKey OpenAIImagesCapability = "images-apikey"
+	// Native Gemini requests can only be served by Gemini-protocol image accounts.
+	OpenAIImagesCapabilityGeminiNative OpenAIImagesCapability = "images-gemini-native"
 )
 
 type OpenAIImagesUpload struct {
@@ -102,7 +104,11 @@ type OpenAIImagesRequest struct {
 	Uploads            []OpenAIImagesUpload
 	MaskUpload         *OpenAIImagesUpload
 	Body               []byte
-	bodyHash           string
+	// GeminiNative is set for requests that entered through the native Gemini
+	// protocol (/v1beta) on an image group; Body is then the upstream body.
+	GeminiNative        *GeminiNativeImageRequest
+	moderationImageURLs []string
+	bodyHash            string
 }
 
 func (r *OpenAIImagesRequest) ModerationBody() []byte {
@@ -131,7 +137,10 @@ func (r *OpenAIImagesRequest) moderationImages() []map[string]string {
 	if r == nil {
 		return nil
 	}
-	images := make([]map[string]string, 0, len(r.InputImageURLs)+len(r.Uploads)+1)
+	images := make([]map[string]string, 0, len(r.InputImageURLs)+len(r.Uploads)+len(r.moderationImageURLs)+1)
+	for _, imageURL := range r.moderationImageURLs {
+		images = append(images, map[string]string{"image_url": imageURL})
+	}
 	for _, imageURL := range r.InputImageURLs {
 		imageURL = strings.TrimSpace(imageURL)
 		if imageURL != "" {
@@ -534,6 +543,9 @@ func validateCompatibleImagesModel(model string) error {
 // RequiredCapabilityForModel also applies the API-key-only fence when channel
 // mapping introduces a compatible provider model after request parsing.
 func (req *OpenAIImagesRequest) RequiredCapabilityForModel(model string) OpenAIImagesCapability {
+	if req != nil && req.GeminiNative != nil {
+		return OpenAIImagesCapabilityGeminiNative
+	}
 	if isGeminiCompatibleImageModel(model) {
 		return OpenAIImagesCapabilityAPIKey
 	}
@@ -624,6 +636,9 @@ func (s *OpenAIGatewayService) ForwardImages(
 	}()
 	if parsed == nil {
 		return nil, fmt.Errorf("parsed images request is required")
+	}
+	if parsed.GeminiNative != nil {
+		return s.forwardImagePlatformGeminiNative(ctx, c, account, parsed, channelMappedModel)
 	}
 	if account.Platform == PlatformImage {
 		c.Set("image_platform_account", account)

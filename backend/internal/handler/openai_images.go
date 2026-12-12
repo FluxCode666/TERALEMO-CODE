@@ -21,6 +21,16 @@ import (
 // POST /v1/images/generations
 // POST /v1/images/edits
 func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
+	h.handleImagesRequest(c, func(body []byte) (*service.OpenAIImagesRequest, error) {
+		return h.gatewayService.ParseOpenAIImagesRequest(c, body)
+	})
+}
+
+// handleImagesRequest runs the shared Images pipeline (admission, billing
+// checks, account scheduling, failover and usage recording). parse turns the
+// raw body into an images request: OpenAI Images for /v1/images, or the native
+// Gemini protocol for image groups on /v1beta.
+func (h *OpenAIGatewayHandler) handleImagesRequest(c *gin.Context, parse func(body []byte) (*service.OpenAIImagesRequest, error)) {
 	platform := service.PlatformOpenAI
 	if target, _ := service.ResolvedTargetPlatformFromContext(c.Request.Context()); target == service.PlatformImage {
 		platform = target
@@ -72,7 +82,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		setOpsRequestContext(c, "", false)
 	}
 
-	parsed, err := h.gatewayService.ParseOpenAIImagesRequest(c, body)
+	parsed, err := parse(body)
 	if err != nil {
 		if platform == service.PlatformImage && writeImageCompatErrorResponse(c, err) {
 			return
@@ -256,7 +266,9 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		}
 
 		service.SetOpsLatencyMs(c, service.OpsRoutingLatencyMsKey, time.Since(routingStart).Milliseconds())
-		if !parsed.Stream && !jsonKeepaliveStarted {
+		// Native Gemini responses are framed once at the end; a keepalive would
+		// commit a 200 before account selection and break Google error bodies.
+		if !parsed.Stream && parsed.GeminiNative == nil && !jsonKeepaliveStarted {
 			stopJSONKeepalive = service.StartOpenAIImagesJSONKeepalive(c, h.openAIImagesJSONKeepaliveInterval())
 			jsonKeepaliveStarted = true
 		}

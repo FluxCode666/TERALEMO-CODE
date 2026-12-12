@@ -52,6 +52,8 @@ describe('UseKeyModal', () => {
     expect(text).toContain('/v1/images/generations/async')
     expect(text).toContain('/v1/images/tasks/{task_id}')
     expect(text).toContain('-F image=@input.png')
+    expect(text).toContain('https://example.com/v1beta/models/gemini-2.5-flash-image:generateContent')
+    expect(text).toContain('x-goog-api-key: YOUR_API_KEY')
     expect(text).toContain('Bearer YOUR_API_KEY')
     expect(wrapper.text()).not.toContain('keys.useKeyModal.noGroupTitle')
   })

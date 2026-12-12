@@ -19,7 +19,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 const props = defineProps<{ baseUrl: string; apiKey: string }>()
 const { t } = useI18n()
-const notes = ['noteN', 'noteSize', 'noteResponseFormat', 'noteUnsupported']
+const notes = ['noteN', 'noteSize', 'noteResponseFormat', 'noteUnsupported', 'noteGeminiNative']
 const examples = computed(() => {
   const base = (props.baseUrl || window.location.origin).replace(/\/$/, '').replace(/\/v1$/, '')
   const key = 'YOUR_API_KEY'
@@ -43,7 +43,11 @@ const examples = computed(() => {
   -d '{"model":"YOUR_IMAGE_MODEL","prompt":"A cat astronaut, watercolor"}'
 
 curl ${base}/v1/images/tasks/{task_id} \\
-  -H "Authorization: Bearer ${key}"` }
+  -H "Authorization: Bearer ${key}"` },
+    { key: 'geminiNative', title: t('imageAccounts.usage.geminiNative'), code: `curl "${base}/v1beta/models/gemini-2.5-flash-image:generateContent" \\
+  -H "x-goog-api-key: ${key}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"contents":[{"role":"user","parts":[{"text":"A cat astronaut, watercolor"}]}],"generationConfig":{"responseModalities":["IMAGE"],"imageConfig":{"aspectRatio":"1:1"}}}'` }
   ]
 })
 </script>

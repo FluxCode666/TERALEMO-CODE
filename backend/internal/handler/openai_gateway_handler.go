@@ -3680,7 +3680,10 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 	copyFailoverRetryAfter(c, failoverErr.ResponseHeaders)
 	if typed := failoverErr.ImagePlatformError; typed != nil {
 		service.SetOpsUpstreamError(c, failoverErr.StatusCode, typed.Message, "")
-		if !streamStarted {
+		if !streamStarted && c.GetBool(geminiVideoErrorFormatKey) {
+			googleErrorWithType(c, typed.HTTPStatus, typed.Type, typed.Code, typed.Message)
+			service.MarkResponseCommitted(c)
+		} else if !streamStarted {
 			c.Header("Content-Type", "application/json")
 			c.Data(typed.HTTPStatus, "application/json", typed.OpenAIErrorBody())
 			service.MarkResponseCommitted(c)
