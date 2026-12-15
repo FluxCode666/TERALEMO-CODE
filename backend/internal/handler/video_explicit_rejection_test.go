@@ -79,3 +79,15 @@ func TestVideoExplicitRejectionRequiresErrorObject(t *testing.T) {
 	}
 	require.True(t, videoExplicitUpstreamRejection(service.MiniMaxVideoEndpointCreate, []byte(`{"error":{},"id":"tracking","name":"tracking","request_id":"tracking"}`)))
 }
+
+func TestVideoExplicitRejectionOpenAIVideosSeedanceAccount(t *testing.T) {
+	openAIVideos := &service.Account{Platform: service.PlatformVideo, Type: service.AccountTypeAPIKey, Credentials: map[string]any{
+		"video_protocol": service.VideoProtocolSeedance, "seedance_upstream_api": service.SeedanceUpstreamAPIOpenAIVideos,
+	}}
+	ark := &service.Account{Platform: service.PlatformVideo, Type: service.AccountTypeAPIKey, Credentials: map[string]any{"video_protocol": service.VideoProtocolSeedance}}
+	stringError := []byte(`{"error":"model is required"}`)
+	require.True(t, videoExplicitUpstreamRejectionForAccount(service.SeedanceEndpointCreate, openAIVideos, stringError))
+	require.False(t, videoExplicitUpstreamRejectionForAccount(service.SeedanceEndpointCreate, ark, stringError), "Ark keeps requiring an error object")
+	require.False(t, videoExplicitUpstreamRejectionForAccount(service.SeedanceEndpointCreate, openAIVideos, []byte(`{"task_id":"vt_1","error":"late"}`)))
+	require.True(t, videoExplicitUpstreamRejectionForAccount(service.SeedanceEndpointCreate, ark, []byte(`{"error":{"code":"InvalidParameter"}}`)))
+}

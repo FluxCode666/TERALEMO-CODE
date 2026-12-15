@@ -9,6 +9,8 @@
 3. 将账号加入 OpenAI 分组并启用分组的「允许图片生成」媒体权限；合成分组也可路由到这些账号。
 4. 配置模型映射，例如将公开模型名 `seedance-video` 映射到实际 `doubao-seedance-*` 模型或 `ep-*` 推理接入点。配置对应模型的输出 token 价格；本接口不使用 Grok 的按秒视频价格。
 
+Video 平台的 Seedance 账号也可以把上游接口格式设为 **OpenAI Videos**（`credentials.seedance_upstream_api = "openai_videos"`），用于 dramaya 等 `/v1/videos` 异步队列：用户请求方式不变，网关转换请求与响应；不支持智能时长、frames、样片和回调，须配置视频价格。详见 [ASYNC_VIDEO_TASKS.md](ASYNC_VIDEO_TASKS.md#seedance-上游接口格式openai-videos-中转)。
+
 ## 调用
 
 ```bash

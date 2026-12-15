@@ -116,6 +116,9 @@ func (s *OpenAIGatewayService) ForwardSeedance(ctx context.Context, c *gin.Conte
 	if !account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedance) || !endpoint.IsSeedance() {
 		return nil, fmt.Errorf("seedance requires a Seedance video account or an enabled OpenAI API key account")
 	}
+	if account.SeedanceUsesOpenAIVideos() {
+		return s.forwardSeedanceOpenAIVideos(ctx, c, account, endpoint, taskID, body)
+	}
 	base, err := s.validateUpstreamBaseURL(account.VideoBaseURL())
 	if err != nil {
 		return nil, err

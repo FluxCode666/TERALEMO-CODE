@@ -87,9 +87,10 @@ func (s *OpenAIGatewayService) ReserveVideoTask(ctx context.Context, input Reser
 	contract, err := s.BuildVideoPricingContract(ctx, VideoPricingContractInput{
 		APIKey: key, User: key.User, Model: input.Model, Resolution: input.Resolution,
 		MaxDurationSeconds: input.MaxDurationSeconds, MaxVideoCount: count, MaxCompletionTokens: maxTokens,
-		RequestedDurationSeconds:  math.Max(0, input.DurationSeconds),
-		RequireExplicitVideoPrice: input.Endpoint.IsGeminiVideo() || input.Endpoint.IsMiniMaxVideo(),
-		AllowTokenFallback:        input.Endpoint.IsSeedance() || legacyGroupTokenOverride(key, input.Model), PricingAt: time.Now(),
+		RequestedDurationSeconds: math.Max(0, input.DurationSeconds),
+		// OpenAI-style Seedance upstreams report no token usage: require a video price.
+		RequireExplicitVideoPrice: input.Endpoint.IsGeminiVideo() || input.Endpoint.IsMiniMaxVideo() || input.Account.SeedanceUsesOpenAIVideos(),
+		AllowTokenFallback:        input.Endpoint.IsSeedance() && !input.Account.SeedanceUsesOpenAIVideos() || legacyGroupTokenOverride(key, input.Model), PricingAt: time.Now(),
 		UpperBoundBasis: "protocol duration/count maximum; token fallback <=4096x4096 pixels at 60fps /1024",
 		InboundEndpoint: input.InboundEndpoint, UpstreamEndpoint: input.UpstreamEndpoint,
 	})

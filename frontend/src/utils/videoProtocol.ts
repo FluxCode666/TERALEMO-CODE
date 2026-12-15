@@ -26,3 +26,22 @@ export function switchVideoBaseURL(current: string, protocol: string): string {
     ? videoBaseURL(protocol)
     : current
 }
+
+export function resolveSeedanceUpstreamApi(value: unknown): string {
+  return value === 'openai_videos' ? 'openai_videos' : 'ark'
+}
+
+// Seedance 账号的上游接口格式：ark 为缺省（不写键），openai_videos 需显式写入。
+export function applySeedanceUpstreamApi(credentials: Record<string, unknown>, protocol: string, api: string): void {
+  if (protocol === 'seedance' && api === 'openai_videos') {
+    credentials.seedance_upstream_api = 'openai_videos'
+  } else {
+    delete credentials.seedance_upstream_api
+  }
+}
+
+// OpenAI Videos 格式没有官方默认地址；选中时清掉 Ark 默认地址，提示填写中转地址。
+export function switchSeedanceUpstreamBaseURL(current: string, api: string): string {
+  if (api !== 'openai_videos') return current.trim() ? current : videoBaseURL('seedance')
+  return normalizeVideoBaseURL(current) === normalizeVideoBaseURL(videoBaseURL('seedance')) ? '' : current
+}

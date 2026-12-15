@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { VIDEO_BASE_URLS, resolveVideoProtocol, switchVideoBaseURL, videoBaseURL } from '../videoProtocol'
+import { VIDEO_BASE_URLS, applySeedanceUpstreamApi, resolveSeedanceUpstreamApi, resolveVideoProtocol, switchSeedanceUpstreamBaseURL, switchVideoBaseURL, videoBaseURL } from '../videoProtocol'
 
 describe('videoProtocol', () => {
   it('videoBaseURL 返回各协议默认地址，未知协议回落 seedance', () => {
@@ -41,5 +41,30 @@ describe('videoProtocol', () => {
     expect(switchVideoBaseURL('https://video-relay.example', 'gemini')).toBe('https://video-relay.example')
     expect(switchVideoBaseURL('https://metaso.cn/api/minimax/v2', 'seedance')).toBe('https://metaso.cn/api/minimax/v2')
     expect(switchVideoBaseURL('https://api.minimaxi.com/v2', 'seedance')).toBe('https://api.minimaxi.com/v2')
+  })
+})
+
+describe('Seedance upstream API', () => {
+  it('defaults unknown values to ark', () => {
+    expect(resolveSeedanceUpstreamApi(undefined)).toBe('ark')
+    expect(resolveSeedanceUpstreamApi('dramaya')).toBe('ark')
+    expect(resolveSeedanceUpstreamApi('openai_videos')).toBe('openai_videos')
+  })
+
+  it('writes the credential only for Seedance OpenAI Videos accounts', () => {
+    const credentials: Record<string, unknown> = { seedance_upstream_api: 'openai_videos' }
+    applySeedanceUpstreamApi(credentials, 'seedance', 'ark')
+    expect(credentials).not.toHaveProperty('seedance_upstream_api')
+    applySeedanceUpstreamApi(credentials, 'seedance', 'openai_videos')
+    expect(credentials.seedance_upstream_api).toBe('openai_videos')
+    applySeedanceUpstreamApi(credentials, 'gemini', 'openai_videos')
+    expect(credentials).not.toHaveProperty('seedance_upstream_api')
+  })
+
+  it('clears only the Ark default address when switching to OpenAI Videos', () => {
+    expect(switchSeedanceUpstreamBaseURL('https://ark.cn-beijing.volces.com/api/v3/', 'openai_videos')).toBe('')
+    expect(switchSeedanceUpstreamBaseURL('https://video.dramaya.us/v1', 'openai_videos')).toBe('https://video.dramaya.us/v1')
+    expect(switchSeedanceUpstreamBaseURL('', 'ark')).toBe('https://ark.cn-beijing.volces.com/api/v3')
+    expect(switchSeedanceUpstreamBaseURL('https://video.dramaya.us/v1', 'ark')).toBe('https://video.dramaya.us/v1')
   })
 })
