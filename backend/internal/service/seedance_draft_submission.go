@@ -154,7 +154,7 @@ func (s *OpenAIGatewayService) NormalizeSeedanceSubmissionForAccount(ctx context
 }
 
 func (s *OpenAIGatewayService) loadSeedanceDraftStatus(ctx context.Context, account *Account, id string) ([]byte, error) {
-	if s.httpUpstream == nil || strings.TrimSpace(account.GetCredential("api_key")) == "" || account.SeedanceUsesOpenAIVideos() {
+	if s.httpUpstream == nil || strings.TrimSpace(account.GetCredential("api_key")) == "" {
 		return nil, ErrSeedanceDraftTaskUnavailable
 	}
 	base, err := s.validateUpstreamBaseURL(account.VideoBaseURL())

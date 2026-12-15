@@ -81,9 +81,6 @@ func validateVideoAccount(account *Account) error {
 			return fmt.Errorf("hide_video_upstream_url must be a boolean")
 		}
 	}
-	if err := validateSeedanceUpstreamAPI(account); err != nil {
-		return err
-	}
 	return normalizeVideoAccountCapabilities(account)
 }
 
