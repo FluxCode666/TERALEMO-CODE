@@ -1,6 +1,6 @@
 # 告警通知 Webhook
 
-在管理后台 **系统设置 → 邮件设置 → 告警通知渠道** 添加自定义 Webhook。建议使用 HTTPS，并为每个渠道设置独立的签名密钥。默认仅允许公网出站目标；私有接收端需由运维加入 `security.outbound.allow_private_targets`。请求不会跟随重定向。
+在管理后台 **系统设置 → 通知设置 → 告警通知渠道** 添加自定义 Webhook。建议使用 HTTPS，并为每个渠道设置独立的签名密钥。默认仅允许公网出站目标；私有接收端需由运维加入 `security.outbound.allow_private_targets`。请求不会跟随重定向。
 
 ## 请求格式
 
@@ -22,7 +22,38 @@
 }
 ```
 
-- `ops.alert` 的 `status` 为 `firing` 或 `resolved`；恢复消息仅在评估器自动恢复且渠道开启恢复通知时发送。
+- `ops.alert` 的 `status` 为 `firing`（告警中）或 `resolved`（已恢复，告警已结束）；恢复消息仅在评估器自动恢复且渠道开启恢复通知时发送，`source.id` 与对应触发消息相同，可用来配对。恢复消息的 `fields` 包含「触发时间」「恢复时间」「持续时长」。
+- `ops.alert` 触发消息在规则指标为 `error_rate`、`success_rate`、`upstream_error_rate`，或规则限定了分组时，会带 `groups`：统计窗口内错误最多的至多 3 个分组（`upstream_error_rate` 按上游错误数排序），每个分组附最近至多 3 条错误调用。`group_id` 为 `0` 表示请求没有分到分组。没有可用数据或查询失败时不带该字段。
+- 同时会带 `error_totals`（窗口内全部分组的错误数 `errors` 与其中拦截数 `intercepted`），每个分组带 `intercepted`，每条错误记录带 `intercepted`。「拦截」指请求被上游或协议策略拦截：会话被锁定、上游策略违规、设备封禁、拒答保护、内容安全策略、`cyber_policy`/`content_policy` 等。当拦截占错误数一半及以上时，消息带 `"cause": "interception"`，飞书卡片标题为「【告警中·拦截导致】」并使用紫色，表示这次告警通常不是服务故障。
+- 企业余额不足、企业/部门/成员额度用完、企业或成员被停用、分组不允许使用等企业计费限制，与个人余额不足一样属于业务限制，不计入错误率和成功率。
+
+```json
+"groups": [
+  {
+    "group_id": 5,
+    "group_name": "企业分组",
+    "errors": 2,
+    "intercepted": 0,
+    "requests": 6,
+    "error_rate": 33.33,
+    "recent_errors": [
+      {
+        "id": 123,
+        "occurred_at": "2026-12-17T06:34:16Z",
+        "status_code": 502,
+        "phase": "upstream",
+        "owner": "provider",
+        "platform": "openai",
+        "model": "gpt-6.1-sol",
+        "account_name": "acc-1",
+        "message": "Upstream service temporarily unavailable",
+        "request_id": "req_xxx",
+        "intercepted": false
+      }
+    ]
+  }
+]
+```
 - `account.quota_alert` 在账号自身配额越线时发送；`status` 为 `firing`、`severity` 为 `warning`，`source.type` 为 `account_quota`，`source.id` 为 `<账号ID>-<维度>`。
 - 测试消息为 `event: "test"`、`status: "firing"`、`severity: "info"`、`test: true`。
 

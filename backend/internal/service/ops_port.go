@@ -53,6 +53,9 @@ type OpsRepository interface {
 	// Alert silences
 	CreateAlertSilence(ctx context.Context, input *OpsAlertSilence) (*OpsAlertSilence, error)
 	IsAlertSilenced(ctx context.Context, ruleID int64, platform string, groupID *int64, region *string, now time.Time) (bool, error)
+	// ListAlertGroupErrorStats ranks groups by SLA errors (or upstream errors when upstreamOnly) in the window,
+	// returning at most limit groups together with how many of those errors were interceptions.
+	ListAlertGroupErrorStats(ctx context.Context, filter *OpsDashboardFilter, upstreamOnly bool, limit int) ([]*OpsAlertGroupErrorStat, error)
 
 	// Pre-aggregation (hourly/daily) used for long-window dashboard performance.
 	UpsertHourlyMetrics(ctx context.Context, startTime, endTime time.Time) error

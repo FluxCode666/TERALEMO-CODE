@@ -297,7 +297,10 @@ func (s *OpsAlertEvaluatorService) evaluateOnce(interval time.Duration) {
 
 			eventsCreated++
 			if created != nil && created.ID > 0 {
-				s.dispatchOpsAlert(runtimeCfg, rule, created, OpsAlertStatusFiring, now, metricValue, scopePlatform, scopeGroupID)
+				s.dispatchOpsAlert(ctx, runtimeCfg, rule, created, opsAlertDispatch{
+					status: OpsAlertStatusFiring, at: now, value: metricValue, platform: scopePlatform, groupID: scopeGroupID,
+					windowStart: windowStart, windowEnd: windowEnd,
+				})
 				if s.maybeSendAlertEmail(ctx, runtimeCfg, rule, created) {
 					emailsSent++
 				}
@@ -312,7 +315,9 @@ func (s *OpsAlertEvaluatorService) evaluateOnce(interval time.Duration) {
 				logger.LegacyPrintf("service.ops_alert_evaluator", "[OpsAlertEvaluator] resolve event failed (event=%d): %v", activeEvent.ID, err)
 			} else {
 				eventsResolved++
-				s.dispatchOpsAlert(runtimeCfg, rule, activeEvent, OpsAlertStatusResolved, resolvedAt, metricValue, scopePlatform, scopeGroupID)
+				s.dispatchOpsAlert(ctx, runtimeCfg, rule, activeEvent, opsAlertDispatch{
+					status: OpsAlertStatusResolved, at: resolvedAt, value: metricValue, platform: scopePlatform, groupID: scopeGroupID,
+				})
 			}
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 )
 
 func (r *opsRepository) ListAlertRules(ctx context.Context) ([]*service.OpsAlertRule, error) {
@@ -850,4 +851,74 @@ func opsNullJSONMap(v map[string]any) (any, error) {
 		return sql.NullString{}, nil
 	}
 	return sql.NullString{String: string(b), Valid: true}, nil
+}
+
+// ListAlertGroupErrorStats ranks groups by the same error counts used by the
+// error_rate/success_rate (or upstream_error_rate) alert metrics.
+func (r *opsRepository) ListAlertGroupErrorStats(ctx context.Context, filter *service.OpsDashboardFilter, upstreamOnly bool, limit int) ([]*service.OpsAlertGroupErrorStat, error) {
+	if r == nil || r.db == nil {
+		return nil, fmt.Errorf("nil ops repository")
+	}
+	if filter == nil || filter.StartTime.IsZero() || filter.EndTime.IsZero() {
+		return nil, fmt.Errorf("start_time/end_time required")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 3
+	}
+	start, end := filter.StartTime.UTC(), filter.EndTime.UTC()
+	errorWhere, errorArgs, next := buildErrorWhere(filter, start, end, 1)
+	patterns := service.OpsInterceptMessagePatterns()
+	for i, pattern := range patterns {
+		patterns[i] = "%" + escapeLikePattern(pattern) + "%"
+	}
+	errorArgs = append(errorArgs, pq.Array(service.OpsInterceptErrorTypes()), pq.Array(patterns))
+	intercepted := fmt.Sprintf("(error_type = ANY($%d) OR LOWER(COALESCE(error_message, '')) LIKE ANY($%d))", next, next+1)
+	next += 2
+	usageJoin, usageWhere, usageArgs, next := buildUsageWhere(filter, start, end, next)
+	rankBy := "error_sla"
+	if upstreamOnly {
+		rankBy = "upstream_excl"
+	}
+	const slaError = "COALESCE(status_code, 0) >= 400 AND NOT is_business_limited"
+	const upstreamError = "error_owner = 'provider' AND NOT is_business_limited AND COALESCE(upstream_status_code, status_code, 0) NOT IN (429, 529)"
+	q := `
+WITH errs AS (
+  SELECT COALESCE(group_id, 0) AS gid,
+    COUNT(*) FILTER (WHERE ` + slaError + `) AS error_sla,
+    COUNT(*) FILTER (WHERE ` + upstreamError + `) AS upstream_excl,
+    COUNT(*) FILTER (WHERE ` + slaError + ` AND ` + intercepted + `) AS error_sla_intercepted,
+    COUNT(*) FILTER (WHERE ` + upstreamError + ` AND ` + intercepted + `) AS upstream_intercepted
+  FROM ops_error_logs
+  ` + errorWhere + `
+  GROUP BY 1
+), ok AS (
+  SELECT COALESCE(ul.group_id, 0) AS gid, COUNT(*) AS success
+  FROM usage_logs ul
+  ` + usageJoin + `
+  ` + usageWhere + `
+  GROUP BY 1
+)
+SELECT e.gid, COALESCE(g.name, ''), e.error_sla, e.upstream_excl, COALESCE(ok.success, 0), e.error_sla_intercepted, e.upstream_intercepted
+FROM errs e
+LEFT JOIN ok ON ok.gid = e.gid
+LEFT JOIN groups g ON g.id = e.gid
+WHERE e.` + rankBy + ` > 0
+ORDER BY e.` + rankBy + ` DESC, e.gid
+LIMIT $` + itoa(next)
+	args := append(append(errorArgs, usageArgs...), limit)
+	rows, err := r.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var stats []*service.OpsAlertGroupErrorStat
+	for rows.Next() {
+		var stat service.OpsAlertGroupErrorStat
+		if err := rows.Scan(&stat.GroupID, &stat.GroupName, &stat.ErrorCount, &stat.UpstreamErrors, &stat.SuccessCount,
+			&stat.InterceptedErrors, &stat.InterceptedUpstream); err != nil {
+			return nil, err
+		}
+		stats = append(stats, &stat)
+	}
+	return stats, rows.Err()
 }
