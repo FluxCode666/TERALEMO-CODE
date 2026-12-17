@@ -211,10 +211,13 @@ func buildAlertNotifyFeishuPayload(alert AlertNotification, timestamp, secret st
 	return payload
 }
 
-const alertNotifyFeishuMessageRunes = 160
+const (
+	alertNotifyFeishuMessageRunes      = 160
+	alertNotifyFeishuTableMessageRunes = 80
+)
 
-// alertNotifyFeishuGroupElements renders group headers as markdown and error
-// records as plain text, so upstream error messages cannot inject card markup.
+// alertNotifyFeishuGroupElements renders group headers as lark_md and error
+// records as a lark_md table; upstream fields are escaped before insertion.
 func alertNotifyFeishuGroupElements(groups []AlertNotifyGroup) []map[string]any {
 	if len(groups) == 0 {
 		return nil
@@ -230,12 +233,7 @@ func alertNotifyFeishuGroupElements(groups []AlertNotifyGroup) []map[string]any 
 		if len(group.RecentErrors) == 0 {
 			continue
 		}
-		lines := make([]string, 0, len(group.RecentErrors)*2+1)
-		lines = append(lines, fmt.Sprintf("最近 %d 条错误调用：", len(group.RecentErrors)))
-		for _, record := range group.RecentErrors {
-			lines = append(lines, formatAlertNotifyErrorRecord(record))
-		}
-		elements = append(elements, map[string]any{"tag": "div", "text": map[string]string{"tag": "plain_text", "content": strings.Join(lines, "\n")}})
+		elements = append(elements, map[string]any{"tag": "div", "text": map[string]string{"tag": "lark_md", "content": alertNotifyFeishuErrorTable(group.RecentErrors)}})
 	}
 	return elements
 }
@@ -252,28 +250,51 @@ func alertNotifyGroupLabel(group AlertNotifyGroup) string {
 	}
 }
 
-func formatAlertNotifyErrorRecord(record AlertNotifyErrorRecord) string {
-	prefix := "· "
-	if record.Intercepted {
-		prefix = "· [拦截] "
-	}
-	parts := []string{prefix + record.OccurredAt.In(time.Local).Format("15:04:05")}
-	if record.StatusCode > 0 {
-		parts = append(parts, strconv.Itoa(record.StatusCode))
-	}
-	for _, part := range []string{record.Model, record.AccountName} {
-		if part = strings.TrimSpace(part); part != "" {
-			parts = append(parts, part)
+// escapeFeishuTableCell escapes characters that could break lark_md table
+// structure or inject formatting into a table cell. Pipe is replaced with
+// the full-width variant so it does not split columns.
+func escapeFeishuTableCell(s string) string {
+	s = strings.ReplaceAll(s, "|", "｜")
+	s = strings.ReplaceAll(s, "*", `\*`)
+	s = strings.ReplaceAll(s, "[", `\[`)
+	s = strings.ReplaceAll(s, "]", `\]`)
+	s = strings.ReplaceAll(s, "_", `\_`)
+	s = strings.ReplaceAll(s, "~", `\~`)
+	s = strings.ReplaceAll(s, "`", "\\`")
+	return s
+}
+
+// alertNotifyFeishuErrorTable renders recent error records as a lark_md
+// markdown table. Upstream-supplied fields (model, account name, message)
+// are escaped so they cannot inject formatting or break column structure.
+func alertNotifyFeishuErrorTable(records []AlertNotifyErrorRecord) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "最近 %d 条错误调用：\n", len(records))
+	fmt.Fprintf(&sb, "| 时间 | 状态 | 模型 | 账号 | 阶段 | 错误信息 |\n")
+	fmt.Fprintf(&sb, "|---|---|---|---|---|---|\n")
+	for _, record := range records {
+		ts := record.OccurredAt.In(time.Local).Format("15:04:05")
+		if record.Intercepted {
+			ts = "[拦截] " + ts
 		}
+		status := ""
+		if record.StatusCode > 0 {
+			status = strconv.Itoa(record.StatusCode)
+		}
+		msg := truncateScheduledQuestionText(
+			strings.Join(strings.Fields(record.Message), " "),
+			alertNotifyFeishuTableMessageRunes,
+		)
+		fmt.Fprintf(&sb, "| %s | %s | %s | %s | %s | %s |\n",
+			ts,
+			status,
+			escapeFeishuTableCell(strings.TrimSpace(record.Model)),
+			escapeFeishuTableCell(strings.TrimSpace(record.AccountName)),
+			record.Phase,
+			escapeFeishuTableCell(msg),
+		)
 	}
-	if record.Phase != "" {
-		parts = append(parts, record.Phase)
-	}
-	line := strings.Join(parts, " | ")
-	if message := truncateScheduledQuestionText(strings.Join(strings.Fields(record.Message), " "), alertNotifyFeishuMessageRunes); message != "" {
-		line += "\n  " + message
-	}
-	return line
+	return strings.TrimRight(sb.String(), "\n")
 }
 
 func formatAlertNotifyNumber(value float64) string {

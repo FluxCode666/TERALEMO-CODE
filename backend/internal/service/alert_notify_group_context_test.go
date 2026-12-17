@@ -150,7 +150,7 @@ func alertNotifyFeishuHeader(t *testing.T, alert AlertNotification) (string, str
 	return payload.Card.Header.Title.Content, payload.Card.Header.Template
 }
 
-func TestAlertNotifyFeishuRendersGroupsAsPlainTextRecords(t *testing.T) {
+func TestAlertNotifyFeishuRendersGroupsAsTable(t *testing.T) {
 	alert := AlertNotification{
 		Event: AlertNotifyEventOps, Status: OpsAlertStatusFiring, Severity: "critical", Title: "错误率极高", Summary: "告警中：错误率极高",
 		Groups: []AlertNotifyGroup{
@@ -184,12 +184,15 @@ func TestAlertNotifyFeishuRendersGroupsAsPlainTextRecords(t *testing.T) {
 	require.Equal(t, "lark_md", elements[2].Text.Tag)
 	require.Contains(t, elements[2].Text.Content, "问题分组 1：&lt;at user_id=&#34;all&#34;&gt;&lt;/at&gt;（#5）")
 	require.Contains(t, elements[2].Text.Content, "错误 2 / 请求 9，错误率 22.22%")
-	require.Equal(t, "plain_text", elements[3].Text.Tag)
+	require.Equal(t, "lark_md", elements[3].Text.Tag)
 	records := elements[3].Text.Content
 	require.Contains(t, records, "最近 1 条错误调用：")
-	require.Contains(t, records, time.Date(2026, 12, 17, 6, 34, 16, 0, time.UTC).In(time.Local).Format("15:04:05")+" | 403 | gpt | acc | internal")
-	require.Contains(t, records, "**bold** [x](https://evil.example)")
-	require.LessOrEqual(t, len([]rune(records)), 260)
+	require.Contains(t, records, "| 时间 | 状态 | 模型 | 账号 | 阶段 | 错误信息 |")
+	localTime := time.Date(2026, 12, 17, 6, 34, 16, 0, time.UTC).In(time.Local).Format("15:04:05")
+	require.Contains(t, records, localTime+" | 403 | gpt | acc | internal |")
+	require.Contains(t, records, `\*\*bold\*\* \[x\](https://evil.example)`)
+	require.NotContains(t, records, "**bold**")
+	require.LessOrEqual(t, len([]rune(records)), 300)
 	require.Contains(t, elements[4].Text.Content, "问题分组 2：未分配分组的请求")
 	require.Equal(t, "note", elements[5].Tag)
 }
