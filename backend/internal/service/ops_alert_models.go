@@ -93,3 +93,16 @@ type OpsAlertEventFilter struct {
 	Platform string
 	GroupID  *int64
 }
+
+// OpsAlertGroupErrorStat summarizes one group's errors within an alert window.
+// GroupID 0 stands for requests that never resolved a group.
+type OpsAlertGroupErrorStat struct {
+	GroupID        int64
+	GroupName      string
+	ErrorCount     int64
+	UpstreamErrors int64
+	SuccessCount   int64
+	// Intercepted* count the subset of ErrorCount/UpstreamErrors caused by upstream or protocol interception.
+	InterceptedErrors   int64
+	InterceptedUpstream int64
+}

@@ -394,7 +394,7 @@ func TestAlertNotifyFeishuLocalTimeAndWebhookUTC(t *testing.T) {
 	svc := &OpsAlertEvaluatorService{}
 	capture := &alertNotifyCapture{}
 	svc.SetAlertNotifier(capture)
-	svc.dispatchOpsAlert(nil, &OpsAlertRule{Name: "test rule"}, &OpsAlertEvent{FiredAt: firedAt}, OpsAlertStatusResolved, resolvedAt, 0, "", nil)
+	svc.dispatchOpsAlert(t.Context(), nil, &OpsAlertRule{Name: "test rule"}, &OpsAlertEvent{FiredAt: firedAt}, opsAlertDispatch{status: OpsAlertStatusResolved, at: resolvedAt})
 	require.Len(t, capture.alerts, 1)
 	alert := capture.alerts[0]
 	alert.SiteName = "Test Site"
@@ -420,10 +420,10 @@ func TestAlertNotifyOpsSilencing(t *testing.T) {
 	config := &OpsAlertRuntimeSettings{Silencing: OpsAlertSilencingSettings{
 		Enabled: true, GlobalUntilRFC3339: now.Add(time.Hour).Format(time.RFC3339),
 	}}
-	svc.dispatchOpsAlert(config, rule, event, OpsAlertStatusFiring, now, 42, "openai", nil)
+	svc.dispatchOpsAlert(t.Context(), config, rule, event, opsAlertDispatch{status: OpsAlertStatusFiring, at: now, value: 42, platform: "openai"})
 	require.Empty(t, capture.alerts)
-	svc.dispatchOpsAlert(nil, rule, event, OpsAlertStatusFiring, now, 42, "openai", nil)
-	svc.dispatchOpsAlert(nil, rule, event, OpsAlertStatusResolved, now.Add(time.Second), 1, "openai", nil)
+	svc.dispatchOpsAlert(t.Context(), nil, rule, event, opsAlertDispatch{status: OpsAlertStatusFiring, at: now, value: 42, platform: "openai"})
+	svc.dispatchOpsAlert(t.Context(), nil, rule, event, opsAlertDispatch{status: OpsAlertStatusResolved, at: now.Add(time.Second), value: 1, platform: "openai"})
 	require.Len(t, capture.alerts, 2)
 	require.Equal(t, "critical", capture.alerts[0].Severity)
 	require.Equal(t, "resolved", capture.alerts[1].Status)

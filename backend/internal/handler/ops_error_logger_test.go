@@ -2248,3 +2248,34 @@ func TestOpsErrorLoggerMiddleware_RecordsClientClosedWhenIgnoreContextCanceledDi
 	job := <-opsErrorLogQueue
 	require.Equal(t, statusClientClosedRequest, job.entry.StatusCode)
 }
+
+func TestClassifyOpsEnterpriseBillingErrorsExcludedFromSLA(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tt := range []struct {
+		message string
+		code    string
+		status  int
+	}{
+		{"Enterprise balance is insufficient.", "", http.StatusForbidden},
+		{"Enterprise balance is insufficient.", "ENTERPRISE_BALANCE_INSUFFICIENT", http.StatusForbidden},
+		{"Enterprise usage quota exceeded.", "", http.StatusTooManyRequests},
+		{"Department usage quota exceeded.", "", http.StatusTooManyRequests},
+		{"Member usage quota exceeded.", "", http.StatusTooManyRequests},
+		{"Enterprise is disabled.", "", http.StatusForbidden},
+		{"Enterprise member is disabled.", "", http.StatusForbidden},
+		{"Group is not allowed for this enterprise member.", "", http.StatusForbidden},
+	} {
+		t.Run(tt.message+tt.code, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			errType := normalizeOpsErrorType("api_error", tt.code)
+			phase, isBusinessLimited, errorOwner, _ := classifyOpsErrorLog(c, errType, tt.message, tt.code, tt.status)
+			require.True(t, isBusinessLimited)
+			require.Equal(t, "request", phase)
+			require.Equal(t, "client", errorOwner)
+		})
+	}
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	_, isBusinessLimited, _, _ := classifyOpsErrorLog(c, "api_error", "Enterprise billing requires transactional usage settlement.", "BILLING_SERVICE_ERROR", http.StatusServiceUnavailable)
+	require.False(t, isBusinessLimited)
+}

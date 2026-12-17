@@ -2315,6 +2315,9 @@ func isOpsLocalBusinessLimitError(code string, msg string) bool {
 		opsCodeAPIKeyQueryDeprecated:
 		return true
 	}
+	if isOpsEnterpriseBusinessLimitError(code, msg) {
+		return true
+	}
 	return strings.Contains(msg, "api key in query parameter is deprecated") ||
 		strings.Contains(msg, "query parameter api_key is deprecated") ||
 		strings.Contains(msg, "no active subscription found for this group") ||
@@ -2346,6 +2349,30 @@ func isOpsLocalBusinessLimitError(code string, msg string) bool {
 		strings.Contains(msg, "this account only allows codex official clients") ||
 		strings.Contains(msg, "openai wsv1 is temporarily unsupported") ||
 		strings.Contains(msg, "openai codex passthrough requires a non-empty instructions field")
+}
+
+// isOpsEnterpriseBusinessLimitError matches the enterprise billing/membership
+// rejections in service/enterprise_billing_errors.go. They are customer-side
+// limits (like personal balance or quota), so they must not count toward SLA.
+// BILLING_SERVICE_ERROR is a platform failure and is deliberately excluded.
+func isOpsEnterpriseBusinessLimitError(code string, msg string) bool {
+	switch strings.TrimSpace(code) {
+	case "ENTERPRISE_BALANCE_INSUFFICIENT",
+		"ENTERPRISE_QUOTA_EXCEEDED",
+		"DEPARTMENT_QUOTA_EXCEEDED",
+		"MEMBER_QUOTA_EXCEEDED",
+		"ENTERPRISE_DISABLED",
+		"ENTERPRISE_MEMBER_DISABLED",
+		"ENTERPRISE_GROUP_NOT_ALLOWED":
+		return true
+	}
+	return strings.Contains(msg, "enterprise balance is insufficient") ||
+		strings.Contains(msg, "enterprise usage quota exceeded") ||
+		strings.Contains(msg, "department usage quota exceeded") ||
+		strings.Contains(msg, "member usage quota exceeded") ||
+		strings.Contains(msg, "enterprise is disabled") ||
+		strings.Contains(msg, "enterprise member is disabled") ||
+		strings.Contains(msg, "group is not allowed for this enterprise member")
 }
 
 func hasOpsUpstreamErrorContext(c *gin.Context) bool {

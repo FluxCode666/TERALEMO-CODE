@@ -419,7 +419,7 @@ const form = reactive<EditorForm>({
   clear_secret: false,
   events: [...DEFAULT_EVENTS],
   min_severity: '',
-  send_resolved: false,
+  send_resolved: true,
   enabled: true
 })
 
@@ -506,7 +506,7 @@ function resetForm(channel: AlertNotifyChannelView | null) {
   form.clear_secret = false
   form.events = channel ? [...channel.events] : [...DEFAULT_EVENTS]
   form.min_severity = channel?.min_severity ?? ''
-  form.send_resolved = channel?.send_resolved ?? false
+  form.send_resolved = channel?.send_resolved ?? true
   form.enabled = channel?.enabled ?? true
 }
 

@@ -159,6 +159,7 @@ describe('AlertNotifyChannelsCard', () => {
       type: 'feishu',
       url: 'https://open.feishu.cn/open-apis/bot/v2/hook/newtoken',
       enabled: true,
+      send_resolved: true,
       clear_secret: false
     })
     expect(created.events).toEqual(['ops.alert', 'account.quota_alert'])

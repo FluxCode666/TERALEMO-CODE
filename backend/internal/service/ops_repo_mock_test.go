@@ -7,6 +7,8 @@ import (
 
 // opsRepoMock is a test-only OpsRepository implementation with optional function hooks.
 type opsRepoMock struct {
+	ListErrorLogsFn               func(ctx context.Context, filter *OpsErrorLogFilter) (*OpsErrorLogList, error)
+	ListAlertGroupErrorStatsFn    func(ctx context.Context, filter *OpsDashboardFilter, upstreamOnly bool, limit int) ([]*OpsAlertGroupErrorStat, error)
 	InsertErrorLogFn              func(ctx context.Context, input *OpsInsertErrorLogInput) (int64, error)
 	BatchInsertErrorLogsFn        func(ctx context.Context, inputs []*OpsInsertErrorLogInput) (int64, error)
 	GetErrorLogByIDFn             func(ctx context.Context, id int64) (*OpsErrorLogDetail, error)
@@ -31,6 +33,9 @@ func (m *opsRepoMock) BatchInsertErrorLogs(ctx context.Context, inputs []*OpsIns
 }
 
 func (m *opsRepoMock) ListErrorLogs(ctx context.Context, filter *OpsErrorLogFilter) (*OpsErrorLogList, error) {
+	if m.ListErrorLogsFn != nil {
+		return m.ListErrorLogsFn(ctx, filter)
+	}
 	return &OpsErrorLogList{Errors: []*OpsErrorLog{}, Page: 1, PageSize: 20}, nil
 }
 
@@ -99,6 +104,13 @@ func (m *opsRepoMock) GetLatencyHistogram(ctx context.Context, filter *OpsDashbo
 
 func (m *opsRepoMock) GetErrorTrend(ctx context.Context, filter *OpsDashboardFilter, bucketSeconds int) (*OpsErrorTrendResponse, error) {
 	return &OpsErrorTrendResponse{}, nil
+}
+
+func (m *opsRepoMock) ListAlertGroupErrorStats(ctx context.Context, filter *OpsDashboardFilter, upstreamOnly bool, limit int) ([]*OpsAlertGroupErrorStat, error) {
+	if m.ListAlertGroupErrorStatsFn != nil {
+		return m.ListAlertGroupErrorStatsFn(ctx, filter, upstreamOnly, limit)
+	}
+	return nil, nil
 }
 
 func (m *opsRepoMock) GetErrorDistribution(ctx context.Context, filter *OpsDashboardFilter) (*OpsErrorDistributionResponse, error) {

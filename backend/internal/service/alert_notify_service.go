@@ -36,6 +36,47 @@ type AlertNotification struct {
 	SiteName   string
 	Source     AlertNotifySource
 	Test       bool
+	// Groups lists the groups behind a firing ops alert, worst first, with their latest failed calls.
+	Groups []AlertNotifyGroup
+	// ErrorTotals counts the window's errors across all groups; nil when not computed.
+	ErrorTotals *AlertNotifyErrorTotals
+	// Cause is AlertNotifyCauseInterception when interceptions make up most of the window's errors.
+	Cause string
+}
+
+// AlertNotifyCauseInterception marks alerts mainly caused by upstream or protocol interception.
+const AlertNotifyCauseInterception = "interception"
+
+// AlertNotifyErrorTotals summarizes the errors behind an ops alert.
+type AlertNotifyErrorTotals struct {
+	Errors      int64 `json:"errors"`
+	Intercepted int64 `json:"intercepted"`
+}
+
+// AlertNotifyGroup is one group contributing errors to an ops alert. GroupID 0 means requests without a group.
+type AlertNotifyGroup struct {
+	GroupID      int64                    `json:"group_id"`
+	GroupName    string                   `json:"group_name"`
+	Errors       int64                    `json:"errors"`
+	Intercepted  int64                    `json:"intercepted"`
+	Requests     int64                    `json:"requests"`
+	ErrorRate    float64                  `json:"error_rate"`
+	RecentErrors []AlertNotifyErrorRecord `json:"recent_errors"`
+}
+
+// AlertNotifyErrorRecord is a failed call taken from the ops error log.
+type AlertNotifyErrorRecord struct {
+	ID          int64     `json:"id"`
+	OccurredAt  time.Time `json:"occurred_at"`
+	StatusCode  int       `json:"status_code"`
+	Phase       string    `json:"phase"`
+	Owner       string    `json:"owner"`
+	Platform    string    `json:"platform"`
+	Model       string    `json:"model"`
+	AccountName string    `json:"account_name"`
+	Message     string    `json:"message"`
+	RequestID   string    `json:"request_id"`
+	Intercepted bool      `json:"intercepted"`
 }
 
 type AlertNotifyField struct {
@@ -116,6 +157,14 @@ func (s *AlertNotifyService) Dispatch(alert AlertNotification) {
 	select {
 	case s.batches <- struct{}{}:
 		alert.Fields = slices.Clone(alert.Fields)
+		if alert.ErrorTotals != nil {
+			totals := *alert.ErrorTotals
+			alert.ErrorTotals = &totals
+		}
+		alert.Groups = slices.Clone(alert.Groups)
+		for i := range alert.Groups {
+			alert.Groups[i].RecentErrors = slices.Clone(alert.Groups[i].RecentErrors)
+		}
 		go s.dispatch(alert)
 	default:
 		slog.Warn("alert notification dropped: pending capacity reached", "event", alert.Event,

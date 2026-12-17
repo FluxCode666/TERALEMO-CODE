@@ -108,6 +108,8 @@ type OpsErrorLogFilter struct {
 	Platform  string
 	GroupID   *int64
 	AccountID *int64
+	// NoGroup selects rows without a group; it is ignored when GroupID is set.
+	NoGroup bool
 
 	StatusCodes      []int
 	StatusCodesOther bool

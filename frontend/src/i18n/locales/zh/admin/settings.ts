@@ -991,7 +991,7 @@ export default {
           events: '推送事件',
           minSeverity: '最低级别',
           sendResolved: '推送恢复通知',
-          sendResolvedHint: '仅对运维告警生效',
+          sendResolvedHint: '告警结束时推送一条绿色「已恢复」消息，仅对运维告警生效',
           enabled: '启用',
         },
         validation: {

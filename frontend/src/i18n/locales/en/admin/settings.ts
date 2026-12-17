@@ -996,7 +996,7 @@ export default {
           events: 'Events',
           minSeverity: 'Min Severity',
           sendResolved: 'Send Resolved Notifications',
-          sendResolvedHint: 'Only applies to ops alerts',
+          sendResolvedHint: 'Sends a green "Resolved" message when the alert ends. Only applies to ops alerts',
           enabled: 'Enabled',
         },
         validation: {
