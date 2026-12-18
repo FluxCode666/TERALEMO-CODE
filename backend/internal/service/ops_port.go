@@ -41,6 +41,11 @@ type OpsRepository interface {
 	CreateAlertRule(ctx context.Context, input *OpsAlertRule) (*OpsAlertRule, error)
 	UpdateAlertRule(ctx context.Context, input *OpsAlertRule) (*OpsAlertRule, error)
 	DeleteAlertRule(ctx context.Context, id int64) error
+	ListAlertErrorClassifiers(ctx context.Context) ([]*OpsAlertErrorClassifier, error)
+	CreateAlertErrorClassifier(ctx context.Context, classifier *OpsAlertErrorClassifier) (*OpsAlertErrorClassifier, error)
+	UpdateAlertErrorClassifier(ctx context.Context, classifier *OpsAlertErrorClassifier) (*OpsAlertErrorClassifier, error)
+	DeleteAlertErrorClassifier(ctx context.Context, id int64) error
+	ReorderAlertErrorClassifiers(ctx context.Context, ids []int64) error
 
 	ListAlertEvents(ctx context.Context, filter *OpsAlertEventFilter) ([]*OpsAlertEvent, error)
 	GetAlertEventByID(ctx context.Context, eventID int64) (*OpsAlertEvent, error)

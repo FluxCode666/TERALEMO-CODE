@@ -175,6 +175,9 @@ func buildAlertNotifyFeishuPayload(alert AlertNotification, timestamp, secret st
 			// Violet keeps interception-driven alerts visually apart from real outages.
 			color, title = "violet", "【告警中·拦截导致】"+alert.Title
 		}
+		if alert.Status == OpsAlertStatusFiring && hasP0AlertNotifyError(alert.Groups) {
+			color, title = "red", title+"·含P0"
+		}
 	}
 	if alert.Status == OpsAlertStatusResolved {
 		color, title = "green", "【已恢复】"+alert.Title
@@ -209,6 +212,17 @@ func buildAlertNotifyFeishuPayload(alert AlertNotification, timestamp, secret st
 		payload["sign"] = alertNotifyFeishuSignature(timestamp, secret)
 	}
 	return payload
+}
+
+func hasP0AlertNotifyError(groups []AlertNotifyGroup) bool {
+	for _, group := range groups {
+		for _, record := range group.RecentErrors {
+			if record.ClassifierSeverity == "P0" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 const (
@@ -250,10 +264,12 @@ func alertNotifyGroupLabel(group AlertNotifyGroup) string {
 	}
 }
 
-// escapeFeishuTableCell escapes characters that could break lark_md table
-// structure or inject formatting into a table cell. Pipe is replaced with
-// the full-width variant so it does not split columns.
+// escapeFeishuTableCell neutralizes both lark_md table structure and markup
+// injection. Upstream-supplied text (model, account name, error message) must
+// not break columns, render as markdown formatting, or smuggle Feishu tags such
+// as <at id="all"></at> into the card.
 func escapeFeishuTableCell(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, "|", "｜")
 	s = strings.ReplaceAll(s, "*", `\*`)
 	s = strings.ReplaceAll(s, "[", `\[`)
@@ -261,17 +277,17 @@ func escapeFeishuTableCell(s string) string {
 	s = strings.ReplaceAll(s, "_", `\_`)
 	s = strings.ReplaceAll(s, "~", `\~`)
 	s = strings.ReplaceAll(s, "`", "\\`")
-	return s
+	return html.EscapeString(s)
 }
 
 // alertNotifyFeishuErrorTable renders recent error records as a lark_md
-// markdown table. Upstream-supplied fields (model, account name, message)
-// are escaped so they cannot inject formatting or break column structure.
+// markdown table. Every field that is not generated here goes through
+// escapeFeishuTableCell so it cannot inject formatting or break columns.
 func alertNotifyFeishuErrorTable(records []AlertNotifyErrorRecord) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "最近 %d 条错误调用：\n", len(records))
-	fmt.Fprintf(&sb, "| 时间 | 状态 | 模型 | 账号 | 阶段 | 错误信息 |\n")
-	fmt.Fprintf(&sb, "|---|---|---|---|---|---|\n")
+	fmt.Fprintf(&sb, "| 时间 | 状态 | 模型 | 账号 | 阶段 | 分类 | 错误信息 |\n")
+	fmt.Fprintf(&sb, "|---|---|---|---|---|---|---|\n")
 	for _, record := range records {
 		ts := record.OccurredAt.In(time.Local).Format("15:04:05")
 		if record.Intercepted {
@@ -285,12 +301,20 @@ func alertNotifyFeishuErrorTable(records []AlertNotifyErrorRecord) string {
 			strings.Join(strings.Fields(record.Message), " "),
 			alertNotifyFeishuTableMessageRunes,
 		)
-		fmt.Fprintf(&sb, "| %s | %s | %s | %s | %s | %s |\n",
+		classification := ""
+		if record.ClassifierName != "" {
+			classification = record.ClassifierSeverity + "·" + strings.Join(strings.Fields(record.ClassifierName), " ")
+			if description := strings.Join(strings.Fields(record.ClassifierDescription), " "); description != "" {
+				classification += "：" + truncateScheduledQuestionText(description, 30)
+			}
+		}
+		fmt.Fprintf(&sb, "| %s | %s | %s | %s | %s | %s | %s |\n",
 			ts,
 			status,
 			escapeFeishuTableCell(strings.TrimSpace(record.Model)),
 			escapeFeishuTableCell(strings.TrimSpace(record.AccountName)),
-			record.Phase,
+			escapeFeishuTableCell(strings.TrimSpace(record.Phase)),
+			escapeFeishuTableCell(classification),
 			escapeFeishuTableCell(msg),
 		)
 	}

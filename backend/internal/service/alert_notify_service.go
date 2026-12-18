@@ -66,17 +66,20 @@ type AlertNotifyGroup struct {
 
 // AlertNotifyErrorRecord is a failed call taken from the ops error log.
 type AlertNotifyErrorRecord struct {
-	ID          int64     `json:"id"`
-	OccurredAt  time.Time `json:"occurred_at"`
-	StatusCode  int       `json:"status_code"`
-	Phase       string    `json:"phase"`
-	Owner       string    `json:"owner"`
-	Platform    string    `json:"platform"`
-	Model       string    `json:"model"`
-	AccountName string    `json:"account_name"`
-	Message     string    `json:"message"`
-	RequestID   string    `json:"request_id"`
-	Intercepted bool      `json:"intercepted"`
+	ID                    int64     `json:"id"`
+	OccurredAt            time.Time `json:"occurred_at"`
+	StatusCode            int       `json:"status_code"`
+	Phase                 string    `json:"phase"`
+	Owner                 string    `json:"owner"`
+	Platform              string    `json:"platform"`
+	Model                 string    `json:"model"`
+	AccountName           string    `json:"account_name"`
+	Message               string    `json:"message"`
+	RequestID             string    `json:"request_id"`
+	Intercepted           bool      `json:"intercepted"`
+	ClassifierName        string    `json:"classifier_name,omitempty"`
+	ClassifierSeverity    string    `json:"classifier_severity,omitempty"`
+	ClassifierDescription string    `json:"classifier_description,omitempty"`
 }
 
 type AlertNotifyField struct {

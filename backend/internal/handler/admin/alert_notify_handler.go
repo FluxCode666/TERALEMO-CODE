@@ -31,7 +31,7 @@ func (h *AlertNotifyHandler) PutChannels(c *gin.Context) {
 	var input struct {
 		Channels []service.AlertNotifyChannelInput `json:"channels"`
 	}
-	if !decodeAlertNotifyRequest(c, &input) {
+	if !decodeAlertNotifyRequest(c, &input, "invalid alert notification request body") {
 		return
 	}
 	if input.Channels == nil {
@@ -46,7 +46,7 @@ func (h *AlertNotifyHandler) PutChannels(c *gin.Context) {
 
 func (h *AlertNotifyHandler) TestChannel(c *gin.Context) {
 	var input service.AlertNotifyChannelInput
-	if !decodeAlertNotifyRequest(c, &input) {
+	if !decodeAlertNotifyRequest(c, &input, "invalid alert notification request body") {
 		return
 	}
 	if !response.ErrorFrom(c, h.service.TestChannel(c.Request.Context(), input)) {
@@ -56,10 +56,10 @@ func (h *AlertNotifyHandler) TestChannel(c *gin.Context) {
 	}
 }
 
-func decodeAlertNotifyRequest(c *gin.Context, target any) bool {
+func decodeAlertNotifyRequest(c *gin.Context, target any, invalidMessage string) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, alertNotifyMaxRequestBytes))
 	if err := decoder.Decode(target); err != nil || decoder.Decode(new(any)) != io.EOF {
-		response.BadRequest(c, "invalid alert notification request body")
+		response.BadRequest(c, invalidMessage)
 		return false
 	}
 	return true

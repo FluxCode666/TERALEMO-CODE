@@ -26,6 +26,7 @@ type AdminHandlers struct {
 	Promo                    *admin.PromoHandler
 	Setting                  *admin.SettingHandler
 	AlertNotify              *admin.AlertNotifyHandler
+	AlertErrorClassifier     *admin.AlertErrorClassifierHandler
 	Ops                      *admin.OpsHandler
 	System                   *admin.SystemHandler
 	Subscription             *admin.SubscriptionHandler
