@@ -81,6 +81,15 @@ const {
 
 const localeRef = vi.hoisted(() => ({ value: "zh-CN" }));
 
+vi.mock("@/api/admin/alertNotify", () => {
+  const alertNotifyAPI = { getChannels: vi.fn().mockResolvedValue({ channels: [] }) };
+  return { default: alertNotifyAPI, alertNotifyAPI };
+});
+
+vi.mock("@/api/admin/alertErrorClassifiers", () => ({
+  alertErrorClassifiersAPI: { listClassifiers: vi.fn().mockResolvedValue({ classifiers: [] }) },
+}));
+
 vi.mock("@/api", () => ({
   adminAPI: {
     settings: {
@@ -2204,6 +2213,10 @@ describe("admin SettingsView save button visibility per tab", () => {
     expect(notifyTabButton).toBeDefined();
     await notifyTabButton?.trigger("click");
     await flushPromises();
+
+    const channelCard = wrapper.get('[data-test="btn-add-channel"]').element;
+    const classifierCard = wrapper.get('[data-test="btn-add-classifier"]').element;
+    expect(channelCard.compareDocumentPosition(classifierCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     // 告警渠道卡片即时保存，大表单保存按钮应隐藏
     expect(saveContainerDisplay(wrapper)).toBe("none");

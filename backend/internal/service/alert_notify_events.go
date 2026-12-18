@@ -108,7 +108,23 @@ func (s *OpsAlertEvaluatorService) dispatchOpsAlert(ctx context.Context, runtime
 			AlertNotifyField{Label: "持续时长", Value: formatOpsAlertDuration(d.at.Sub(event.FiredAt))},
 		)
 	} else {
-		groups, totals = s.collectOpsAlertGroups(ctx, rule, d)
+		if upstreamOnly, collect := s.opsAlertGroupContext(rule, d); collect {
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			classifierCtx, cancelClassifiers := context.WithTimeout(ctx, opsAlertNotifyQueryTimeout)
+			classifiers, err := s.opsRepo.ListAlertErrorClassifiers(classifierCtx)
+			cancelClassifiers()
+			var compiled []compiledOpsAlertErrorClassifier
+			if err != nil {
+				logger.LegacyPrintf("service.ops_alert_evaluator", "[OpsAlertEvaluator] error classifier lookup failed (rule=%d): %v", rule.ID, err)
+			} else {
+				compiled = compileOpsAlertErrorClassifiers(classifiers)
+			}
+			queryCtx, cancel := context.WithTimeout(ctx, opsAlertNotifyQueryTimeout)
+			defer cancel()
+			groups, totals = s.collectOpsAlertGroups(queryCtx, rule, d, upstreamOnly, compiled)
+		}
 		summary = "告警中：" + name
 		fields = append(fields, AlertNotifyField{Label: "状态", Value: "告警中（尚未恢复）"})
 		if totals != nil && totals.Intercepted > 0 {
@@ -153,23 +169,19 @@ func (s *OpsAlertEvaluatorService) dispatchOpsAlert(ctx context.Context, runtime
 	})
 }
 
-// collectOpsAlertGroups is best effort: a failed lookup only drops the extra context.
-func (s *OpsAlertEvaluatorService) collectOpsAlertGroups(ctx context.Context, rule *OpsAlertRule, d opsAlertDispatch) ([]AlertNotifyGroup, *AlertNotifyErrorTotals) {
+func (s *OpsAlertEvaluatorService) opsAlertGroupContext(rule *OpsAlertRule, d opsAlertDispatch) (upstreamOnly, collect bool) {
 	if s.opsRepo == nil || d.windowStart.IsZero() || !d.windowEnd.After(d.windowStart) {
-		return nil, nil
+		return false, false
 	}
 	if checker, ok := s.alertNotifier.(interface{ HasEnabledChannel(string) bool }); ok && !checker.HasEnabledChannel(AlertNotifyEventOps) {
-		return nil, nil
+		return false, false
 	}
 	request, upstreamOnly := opsAlertRequestMetric(rule.MetricType)
-	if !request && (d.groupID == nil || *d.groupID <= 0) {
-		return nil, nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(ctx, opsAlertNotifyQueryTimeout)
-	defer cancel()
+	return upstreamOnly, request || (d.groupID != nil && *d.groupID > 0)
+}
+
+// collectOpsAlertGroups is best effort: a failed lookup only drops the extra context.
+func (s *OpsAlertEvaluatorService) collectOpsAlertGroups(ctx context.Context, rule *OpsAlertRule, d opsAlertDispatch, upstreamOnly bool, classifiers []compiledOpsAlertErrorClassifier) ([]AlertNotifyGroup, *AlertNotifyErrorTotals) {
 	stats, err := s.opsRepo.ListAlertGroupErrorStats(ctx, &OpsDashboardFilter{
 		StartTime: d.windowStart, EndTime: d.windowEnd, Platform: d.platform, GroupID: d.groupID, QueryMode: OpsQueryModeRaw,
 	}, upstreamOnly, opsAlertNotifyStatGroups)
@@ -202,7 +214,7 @@ func (s *OpsAlertEvaluatorService) collectOpsAlertGroups(ctx context.Context, ru
 		if group.Requests > 0 {
 			group.ErrorRate = math.Round(float64(errorsCount)*10000/float64(group.Requests)) / 100
 		}
-		group.RecentErrors = s.recentOpsAlertErrors(ctx, rule, d, stat.GroupID, upstreamOnly)
+		group.RecentErrors = s.recentOpsAlertErrors(ctx, rule, d, stat.GroupID, upstreamOnly, classifiers)
 		groups = append(groups, group)
 	}
 	if totals != nil && totals.Errors <= 0 {
@@ -211,7 +223,7 @@ func (s *OpsAlertEvaluatorService) collectOpsAlertGroups(ctx context.Context, ru
 	return groups, totals
 }
 
-func (s *OpsAlertEvaluatorService) recentOpsAlertErrors(ctx context.Context, rule *OpsAlertRule, d opsAlertDispatch, groupID int64, upstreamOnly bool) []AlertNotifyErrorRecord {
+func (s *OpsAlertEvaluatorService) recentOpsAlertErrors(ctx context.Context, rule *OpsAlertRule, d opsAlertDispatch, groupID int64, upstreamOnly bool, classifiers []compiledOpsAlertErrorClassifier) []AlertNotifyErrorRecord {
 	start, end := d.windowStart, d.windowEnd
 	filter := &OpsErrorLogFilter{
 		StartTime: &start, EndTime: &end, Platform: d.platform, ExcludeCountTokens: true,
@@ -242,13 +254,20 @@ func (s *OpsAlertEvaluatorService) recentOpsAlertErrors(ctx context.Context, rul
 		if model == "" {
 			model = item.Model
 		}
-		records = append(records, AlertNotifyErrorRecord{
+		record := AlertNotifyErrorRecord{
 			ID: item.ID, OccurredAt: item.CreatedAt, StatusCode: item.StatusCode, Phase: item.Phase, Owner: item.Owner,
 			Platform: item.Platform, Model: model, AccountName: item.AccountName,
 			Message:     truncateScheduledQuestionText(strings.Join(strings.Fields(item.Message), " "), 500),
 			RequestID:   item.RequestID,
 			Intercepted: IsOpsInterceptedError(item.Type, item.Message),
-		})
+		}
+		if classifier := matchOpsAlertError(classifiers, item.Type, item.Message, item.StatusCode, item.Phase); classifier != nil {
+			record.ClassifierName = classifier.Name
+			record.ClassifierSeverity = classifier.Severity
+			record.ClassifierDescription = classifier.Description
+			record.Intercepted = record.Intercepted || classifier.IsIntercept
+		}
+		records = append(records, record)
 	}
 	return records
 }

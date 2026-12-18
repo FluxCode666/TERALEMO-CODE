@@ -84,6 +84,7 @@ func RegisterAdminRoutes(
 		// 系统设置
 		registerSettingsRoutes(admin, h)
 		registerAlertNotifyRoutes(admin, h)
+		registerAlertErrorClassifierRoutes(admin, h)
 
 		// 数据管理
 		registerDataManagementRoutes(admin, h, stepUpAuth)
@@ -641,6 +642,20 @@ func registerAlertNotifyRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	channels.GET("", h.Admin.AlertNotify.GetChannels)
 	channels.PUT("", h.Admin.AlertNotify.PutChannels)
 	channels.POST("/test", h.Admin.AlertNotify.TestChannel)
+}
+
+func registerAlertErrorClassifierRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	classifiers := h.Admin.AlertErrorClassifier
+	if classifiers == nil {
+		return
+	}
+	routes := admin.Group("/alert-error-classifiers")
+	routes.GET("", classifiers.List)
+	routes.POST("", classifiers.Create)
+	routes.PUT("/:id", classifiers.Update)
+	routes.DELETE("/:id", classifiers.Delete)
+	routes.PUT("/reorder", classifiers.Reorder)
+	routes.POST("/test", classifiers.Test)
 }
 
 func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers) {

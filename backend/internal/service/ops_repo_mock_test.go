@@ -7,15 +7,20 @@ import (
 
 // opsRepoMock is a test-only OpsRepository implementation with optional function hooks.
 type opsRepoMock struct {
-	ListErrorLogsFn               func(ctx context.Context, filter *OpsErrorLogFilter) (*OpsErrorLogList, error)
-	ListAlertGroupErrorStatsFn    func(ctx context.Context, filter *OpsDashboardFilter, upstreamOnly bool, limit int) ([]*OpsAlertGroupErrorStat, error)
-	InsertErrorLogFn              func(ctx context.Context, input *OpsInsertErrorLogInput) (int64, error)
-	BatchInsertErrorLogsFn        func(ctx context.Context, inputs []*OpsInsertErrorLogInput) (int64, error)
-	GetErrorLogByIDFn             func(ctx context.Context, id int64) (*OpsErrorLogDetail, error)
-	BatchInsertSystemLogsFn       func(ctx context.Context, inputs []*OpsInsertSystemLogInput) (int64, error)
-	ListSystemLogsFn              func(ctx context.Context, filter *OpsSystemLogFilter) (*OpsSystemLogList, error)
-	DeleteSystemLogsFn            func(ctx context.Context, filter *OpsSystemLogCleanupFilter) (int64, error)
-	InsertSystemLogCleanupAuditFn func(ctx context.Context, input *OpsSystemLogCleanupAudit) error
+	ListErrorLogsFn                func(ctx context.Context, filter *OpsErrorLogFilter) (*OpsErrorLogList, error)
+	ListAlertGroupErrorStatsFn     func(ctx context.Context, filter *OpsDashboardFilter, upstreamOnly bool, limit int) ([]*OpsAlertGroupErrorStat, error)
+	ListAlertErrorClassifiersFn    func(ctx context.Context) ([]*OpsAlertErrorClassifier, error)
+	CreateAlertErrorClassifierFn   func(ctx context.Context, classifier *OpsAlertErrorClassifier) (*OpsAlertErrorClassifier, error)
+	UpdateAlertErrorClassifierFn   func(ctx context.Context, classifier *OpsAlertErrorClassifier) (*OpsAlertErrorClassifier, error)
+	DeleteAlertErrorClassifierFn   func(ctx context.Context, id int64) error
+	ReorderAlertErrorClassifiersFn func(ctx context.Context, ids []int64) error
+	InsertErrorLogFn               func(ctx context.Context, input *OpsInsertErrorLogInput) (int64, error)
+	BatchInsertErrorLogsFn         func(ctx context.Context, inputs []*OpsInsertErrorLogInput) (int64, error)
+	GetErrorLogByIDFn              func(ctx context.Context, id int64) (*OpsErrorLogDetail, error)
+	BatchInsertSystemLogsFn        func(ctx context.Context, inputs []*OpsInsertSystemLogInput) (int64, error)
+	ListSystemLogsFn               func(ctx context.Context, filter *OpsSystemLogFilter) (*OpsSystemLogList, error)
+	DeleteSystemLogsFn             func(ctx context.Context, filter *OpsSystemLogCleanupFilter) (int64, error)
+	InsertSystemLogCleanupAuditFn  func(ctx context.Context, input *OpsSystemLogCleanupAudit) error
 }
 
 func (m *opsRepoMock) InsertErrorLog(ctx context.Context, input *OpsInsertErrorLogInput) (int64, error) {
@@ -150,6 +155,41 @@ func (m *opsRepoMock) UpdateAlertRule(ctx context.Context, input *OpsAlertRule) 
 }
 
 func (m *opsRepoMock) DeleteAlertRule(ctx context.Context, id int64) error {
+	return nil
+}
+
+func (m *opsRepoMock) ListAlertErrorClassifiers(ctx context.Context) ([]*OpsAlertErrorClassifier, error) {
+	if m.ListAlertErrorClassifiersFn != nil {
+		return m.ListAlertErrorClassifiersFn(ctx)
+	}
+	return []*OpsAlertErrorClassifier{}, nil
+}
+
+func (m *opsRepoMock) CreateAlertErrorClassifier(ctx context.Context, classifier *OpsAlertErrorClassifier) (*OpsAlertErrorClassifier, error) {
+	if m.CreateAlertErrorClassifierFn != nil {
+		return m.CreateAlertErrorClassifierFn(ctx, classifier)
+	}
+	return classifier, nil
+}
+
+func (m *opsRepoMock) UpdateAlertErrorClassifier(ctx context.Context, classifier *OpsAlertErrorClassifier) (*OpsAlertErrorClassifier, error) {
+	if m.UpdateAlertErrorClassifierFn != nil {
+		return m.UpdateAlertErrorClassifierFn(ctx, classifier)
+	}
+	return classifier, nil
+}
+
+func (m *opsRepoMock) DeleteAlertErrorClassifier(ctx context.Context, id int64) error {
+	if m.DeleteAlertErrorClassifierFn != nil {
+		return m.DeleteAlertErrorClassifierFn(ctx, id)
+	}
+	return nil
+}
+
+func (m *opsRepoMock) ReorderAlertErrorClassifiers(ctx context.Context, ids []int64) error {
+	if m.ReorderAlertErrorClassifiersFn != nil {
+		return m.ReorderAlertErrorClassifiersFn(ctx, ids)
+	}
 	return nil
 }
 

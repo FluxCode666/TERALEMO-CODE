@@ -98,7 +98,7 @@ func TestOpsAlertMarkedAsInterceptionWhenInterceptionsDominate(t *testing.T) {
 	raw, err := json.Marshal(buildAlertNotifyFeishuPayload(alert, "0", ""))
 	require.NoError(t, err)
 	require.Contains(t, string(raw), "其中拦截 5")
-	require.Contains(t, string(raw), "· [拦截] ")
+	require.Contains(t, string(raw), "| [拦截] ")
 
 	webhook, err := json.Marshal(buildAlertNotifyWebhookPayload(alert))
 	require.NoError(t, err)

@@ -8498,6 +8498,7 @@
         <!-- Tab: Notifications -->
         <div v-show="activeTab === 'notify'" class="space-y-6">
           <AlertNotifyChannelsCard />
+          <AlertErrorClassifiersCard />
         </div>
 
         <div v-show="activeTab === 'email'" class="space-y-6">
@@ -9025,6 +9026,7 @@
 <script setup lang="ts">
 import ModelAllowlistPanel from "@/components/admin/ModelAllowlistPanel.vue";
 import AlertNotifyChannelsCard from "@/components/admin/AlertNotifyChannelsCard.vue";
+import AlertErrorClassifiersCard from "@/components/admin/AlertErrorClassifiersCard.vue";
 import ForceTotpPanel from "@/components/admin/ForceTotpPanel.vue";
 import { ref, reactive, computed, onMounted, watch } from "vue";
 import { listPlatformIds } from "@/constants/platformCatalog";
