@@ -67,6 +67,8 @@ func TestAPIContracts(t *testing.T) {
 					"balance_notify_threshold_type": "",
 					"balance_notify_threshold": null,
 					"balance_notify_extra_emails": null,
+					"balance_notify_webhook_type": "",
+					"balance_notify_webhook_url": "",
 					"total_recharged": 0,
 					"linuxdo_bound": false,
 					"oidc_bound": false,
