@@ -11,7 +11,7 @@ enableAutoUnmount(afterEach)
 beforeEach(() => { vi.clearAllMocks(); vi.spyOn(console, 'error').mockImplementation(() => {}) })
 afterEach(() => vi.restoreAllMocks())
 function result(id: number) {
-  return { items: [{ id, type: 'admin_balance', value: id, notes: `History ${id}` }], total: 1, total_recharged: id }
+  return { items: [{ id, type: 'admin_balance', value: id, notes: `History ${id}`, code: `CODE${id}` }], total: 1, total_recharged: id }
 }
 function deferred() {
   let resolve!: (value: ReturnType<typeof result>) => void
@@ -38,8 +38,8 @@ describe('UserBalanceHistoryModal request ordering', () => {
     await flushPromises()
     old.resolve(result(10))
     await flushPromises()
-    expect(wrapper.text()).toContain('History 20')
-    expect(wrapper.text()).not.toContain('History 10')
+    expect(wrapper.text()).toContain('+$20.00')
+    expect(wrapper.text()).not.toContain('+$10.00')
     expect(wrapper.text()).toContain('$20.00')
   })
 
@@ -53,11 +53,11 @@ describe('UserBalanceHistoryModal request ordering', () => {
     old.resolve(result(10))
     await flushPromises()
     expect(wrapper.find('svg.animate-spin').exists()).toBe(true)
-    expect(wrapper.text()).not.toContain('History 10')
+    expect(wrapper.text()).not.toContain('+$10.00')
     current.resolve(result(20))
     await flushPromises()
     expect(wrapper.find('svg.animate-spin').exists()).toBe(false)
-    expect(wrapper.text()).toContain('History 20')
+    expect(wrapper.text()).toContain('+$20.00')
   })
 
   it.each(['close', 'unmount'])('ignores failures after %s', async (action) => {
