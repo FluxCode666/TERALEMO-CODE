@@ -30,6 +30,8 @@ func UserFromServiceShallow(u *service.User) *User {
 		BalanceNotifyThresholdType: u.BalanceNotifyThresholdType,
 		BalanceNotifyThreshold:     u.BalanceNotifyThreshold,
 		BalanceNotifyExtraEmails:   NotifyEmailEntriesFromService(u.BalanceNotifyExtraEmails),
+		BalanceNotifyWebhookType:   u.BalanceNotifyWebhookType,
+		BalanceNotifyWebhookURL:    u.BalanceNotifyWebhookURL,
 		TotalRecharged:             u.TotalRecharged,
 		RPMLimit:                   u.RPMLimit,
 		DeletedAt:                  u.DeletedAt,

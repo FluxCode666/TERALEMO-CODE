@@ -78,10 +78,12 @@ type ChangePasswordRequest struct {
 
 // UpdateProfileRequest represents the update profile request payload
 type UpdateProfileRequest struct {
-	Username               *string  `json:"username"`
-	AvatarURL              *string  `json:"avatar_url"`
-	BalanceNotifyEnabled   *bool    `json:"balance_notify_enabled"`
-	BalanceNotifyThreshold *float64 `json:"balance_notify_threshold"`
+	Username                 *string  `json:"username"`
+	AvatarURL                *string  `json:"avatar_url"`
+	BalanceNotifyEnabled     *bool    `json:"balance_notify_enabled"`
+	BalanceNotifyThreshold   *float64 `json:"balance_notify_threshold"`
+	BalanceNotifyWebhookType *string  `json:"balance_notify_webhook_type"`
+	BalanceNotifyWebhookURL  *string  `json:"balance_notify_webhook_url"`
 }
 
 type userProfileResponse struct {
@@ -178,10 +180,12 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 	}
 
 	svcReq := service.UpdateProfileRequest{
-		Username:               req.Username,
-		AvatarURL:              req.AvatarURL,
-		BalanceNotifyEnabled:   req.BalanceNotifyEnabled,
-		BalanceNotifyThreshold: req.BalanceNotifyThreshold,
+		Username:                 req.Username,
+		AvatarURL:                req.AvatarURL,
+		BalanceNotifyEnabled:     req.BalanceNotifyEnabled,
+		BalanceNotifyThreshold:   req.BalanceNotifyThreshold,
+		BalanceNotifyWebhookType: req.BalanceNotifyWebhookType,
+		BalanceNotifyWebhookURL:  req.BalanceNotifyWebhookURL,
 	}
 	updatedUser, err := h.userService.UpdateProfile(c.Request.Context(), subject.UserID, svcReq)
 	if err != nil {
@@ -376,6 +380,46 @@ func (h *UserHandler) SendEmailBindingCode(c *gin.Context) {
 	}
 
 	response.Success(c, gin.H{"message": "Verification code sent successfully"})
+}
+
+// AddNotifyEmailRequest represents the request to add a notify email without verification
+type AddNotifyEmailRequest struct {
+	Email string `json:"email" binding:"required,email"`
+}
+
+// AddNotifyEmail adds an extra notification email without verification
+// POST /api/v1/user/notify-email/add
+func (h *UserHandler) AddNotifyEmail(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+
+	var req AddNotifyEmailRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+
+	if err := h.userService.AddNotifyEmail(c.Request.Context(), subject.UserID, req.Email); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	updatedUser, err := h.userService.GetByID(c.Request.Context(), subject.UserID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	profileResp, err := h.buildUserProfileResponse(c.Request.Context(), subject.UserID, updatedUser)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	response.Success(c, profileResp)
 }
 
 // SendNotifyEmailCodeRequest represents the request to send notify email verification code

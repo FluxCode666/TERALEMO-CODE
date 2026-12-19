@@ -170,6 +170,16 @@ func BalanceNotifyExtraEmails(v string) predicate.User {
 	return predicate.User(sql.FieldEQ(FieldBalanceNotifyExtraEmails, v))
 }
 
+// BalanceNotifyWebhookType applies equality check predicate on the "balance_notify_webhook_type" field. It's identical to BalanceNotifyWebhookTypeEQ.
+func BalanceNotifyWebhookType(v string) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldBalanceNotifyWebhookType, v))
+}
+
+// BalanceNotifyWebhookURL applies equality check predicate on the "balance_notify_webhook_url" field. It's identical to BalanceNotifyWebhookURLEQ.
+func BalanceNotifyWebhookURL(v string) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldBalanceNotifyWebhookURL, v))
+}
+
 // TotalRecharged applies equality check predicate on the "total_recharged" field. It's identical to TotalRechargedEQ.
 func TotalRecharged(v float64) predicate.User {
 	return predicate.User(sql.FieldEQ(FieldTotalRecharged, v))
@@ -1318,6 +1328,136 @@ func BalanceNotifyExtraEmailsEqualFold(v string) predicate.User {
 // BalanceNotifyExtraEmailsContainsFold applies the ContainsFold predicate on the "balance_notify_extra_emails" field.
 func BalanceNotifyExtraEmailsContainsFold(v string) predicate.User {
 	return predicate.User(sql.FieldContainsFold(FieldBalanceNotifyExtraEmails, v))
+}
+
+// BalanceNotifyWebhookTypeEQ applies the EQ predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeEQ(v string) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldBalanceNotifyWebhookType, v))
+}
+
+// BalanceNotifyWebhookTypeNEQ applies the NEQ predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeNEQ(v string) predicate.User {
+	return predicate.User(sql.FieldNEQ(FieldBalanceNotifyWebhookType, v))
+}
+
+// BalanceNotifyWebhookTypeIn applies the In predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeIn(vs ...string) predicate.User {
+	return predicate.User(sql.FieldIn(FieldBalanceNotifyWebhookType, vs...))
+}
+
+// BalanceNotifyWebhookTypeNotIn applies the NotIn predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeNotIn(vs ...string) predicate.User {
+	return predicate.User(sql.FieldNotIn(FieldBalanceNotifyWebhookType, vs...))
+}
+
+// BalanceNotifyWebhookTypeGT applies the GT predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeGT(v string) predicate.User {
+	return predicate.User(sql.FieldGT(FieldBalanceNotifyWebhookType, v))
+}
+
+// BalanceNotifyWebhookTypeGTE applies the GTE predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeGTE(v string) predicate.User {
+	return predicate.User(sql.FieldGTE(FieldBalanceNotifyWebhookType, v))
+}
+
+// BalanceNotifyWebhookTypeLT applies the LT predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeLT(v string) predicate.User {
+	return predicate.User(sql.FieldLT(FieldBalanceNotifyWebhookType, v))
+}
+
+// BalanceNotifyWebhookTypeLTE applies the LTE predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeLTE(v string) predicate.User {
+	return predicate.User(sql.FieldLTE(FieldBalanceNotifyWebhookType, v))
+}
+
+// BalanceNotifyWebhookTypeContains applies the Contains predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeContains(v string) predicate.User {
+	return predicate.User(sql.FieldContains(FieldBalanceNotifyWebhookType, v))
+}
+
+// BalanceNotifyWebhookTypeHasPrefix applies the HasPrefix predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeHasPrefix(v string) predicate.User {
+	return predicate.User(sql.FieldHasPrefix(FieldBalanceNotifyWebhookType, v))
+}
+
+// BalanceNotifyWebhookTypeHasSuffix applies the HasSuffix predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeHasSuffix(v string) predicate.User {
+	return predicate.User(sql.FieldHasSuffix(FieldBalanceNotifyWebhookType, v))
+}
+
+// BalanceNotifyWebhookTypeEqualFold applies the EqualFold predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeEqualFold(v string) predicate.User {
+	return predicate.User(sql.FieldEqualFold(FieldBalanceNotifyWebhookType, v))
+}
+
+// BalanceNotifyWebhookTypeContainsFold applies the ContainsFold predicate on the "balance_notify_webhook_type" field.
+func BalanceNotifyWebhookTypeContainsFold(v string) predicate.User {
+	return predicate.User(sql.FieldContainsFold(FieldBalanceNotifyWebhookType, v))
+}
+
+// BalanceNotifyWebhookURLEQ applies the EQ predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLEQ(v string) predicate.User {
+	return predicate.User(sql.FieldEQ(FieldBalanceNotifyWebhookURL, v))
+}
+
+// BalanceNotifyWebhookURLNEQ applies the NEQ predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLNEQ(v string) predicate.User {
+	return predicate.User(sql.FieldNEQ(FieldBalanceNotifyWebhookURL, v))
+}
+
+// BalanceNotifyWebhookURLIn applies the In predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLIn(vs ...string) predicate.User {
+	return predicate.User(sql.FieldIn(FieldBalanceNotifyWebhookURL, vs...))
+}
+
+// BalanceNotifyWebhookURLNotIn applies the NotIn predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLNotIn(vs ...string) predicate.User {
+	return predicate.User(sql.FieldNotIn(FieldBalanceNotifyWebhookURL, vs...))
+}
+
+// BalanceNotifyWebhookURLGT applies the GT predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLGT(v string) predicate.User {
+	return predicate.User(sql.FieldGT(FieldBalanceNotifyWebhookURL, v))
+}
+
+// BalanceNotifyWebhookURLGTE applies the GTE predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLGTE(v string) predicate.User {
+	return predicate.User(sql.FieldGTE(FieldBalanceNotifyWebhookURL, v))
+}
+
+// BalanceNotifyWebhookURLLT applies the LT predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLLT(v string) predicate.User {
+	return predicate.User(sql.FieldLT(FieldBalanceNotifyWebhookURL, v))
+}
+
+// BalanceNotifyWebhookURLLTE applies the LTE predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLLTE(v string) predicate.User {
+	return predicate.User(sql.FieldLTE(FieldBalanceNotifyWebhookURL, v))
+}
+
+// BalanceNotifyWebhookURLContains applies the Contains predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLContains(v string) predicate.User {
+	return predicate.User(sql.FieldContains(FieldBalanceNotifyWebhookURL, v))
+}
+
+// BalanceNotifyWebhookURLHasPrefix applies the HasPrefix predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLHasPrefix(v string) predicate.User {
+	return predicate.User(sql.FieldHasPrefix(FieldBalanceNotifyWebhookURL, v))
+}
+
+// BalanceNotifyWebhookURLHasSuffix applies the HasSuffix predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLHasSuffix(v string) predicate.User {
+	return predicate.User(sql.FieldHasSuffix(FieldBalanceNotifyWebhookURL, v))
+}
+
+// BalanceNotifyWebhookURLEqualFold applies the EqualFold predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLEqualFold(v string) predicate.User {
+	return predicate.User(sql.FieldEqualFold(FieldBalanceNotifyWebhookURL, v))
+}
+
+// BalanceNotifyWebhookURLContainsFold applies the ContainsFold predicate on the "balance_notify_webhook_url" field.
+func BalanceNotifyWebhookURLContainsFold(v string) predicate.User {
+	return predicate.User(sql.FieldContainsFold(FieldBalanceNotifyWebhookURL, v))
 }
 
 // TotalRechargedEQ applies the EQ predicate on the "total_recharged" field.

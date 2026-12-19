@@ -41,6 +41,8 @@
         :extra-emails="user.balance_notify_extra_emails ?? []"
         :system-default-threshold="systemDefaultThreshold"
         :user-email="user.email"
+        :webhook-type="user.balance_notify_webhook_type ?? ''"
+        :webhook-url="user.balance_notify_webhook_url ?? ''"
       />
 
       <ProfileTotpCard />

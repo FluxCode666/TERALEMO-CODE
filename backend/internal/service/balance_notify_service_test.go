@@ -226,18 +226,36 @@ func TestCollectBalanceNotifyRecipients_Empty(t *testing.T) {
 	require.Empty(t, s.collectBalanceNotifyRecipients(u))
 }
 
-func TestCollectBalanceNotifyRecipients_FiltersDisabledAndUnverified(t *testing.T) {
+func TestCollectBalanceNotifyRecipients_FiltersDisabledAndKeepsUnverified(t *testing.T) {
 	s := &BalanceNotifyService{}
 	u := &User{
+		Email: "owner@example.com",
 		BalanceNotifyExtraEmails: []NotifyEmailEntry{
 			{Email: "a@example.com", Verified: true, Disabled: false},
 			{Email: "b@example.com", Verified: true, Disabled: true},   // disabled
-			{Email: "c@example.com", Verified: false, Disabled: false}, // unverified
+			{Email: "c@example.com", Verified: false, Disabled: false}, // unverified still included
 			{Email: "d@example.com", Verified: true, Disabled: false},
 		},
 	}
 	got := s.collectBalanceNotifyRecipients(u)
-	require.Equal(t, []string{"a@example.com", "d@example.com"}, got)
+	require.Equal(t, []string{"owner@example.com", "a@example.com", "c@example.com", "d@example.com"}, got)
+}
+
+func TestCollectBalanceNotifyRecipients_DefaultsToOwnEmail(t *testing.T) {
+	s := &BalanceNotifyService{}
+	u := &User{Email: "owner@example.com"}
+	require.Equal(t, []string{"owner@example.com"}, s.collectBalanceNotifyRecipients(u))
+}
+
+func TestCollectBalanceNotifyRecipients_OwnEmailDeduplicatesExtra(t *testing.T) {
+	s := &BalanceNotifyService{}
+	u := &User{
+		Email: "Owner@Example.com",
+		BalanceNotifyExtraEmails: []NotifyEmailEntry{
+			{Email: "owner@example.com"},
+		},
+	}
+	require.Equal(t, []string{"Owner@Example.com"}, s.collectBalanceNotifyRecipients(u))
 }
 
 func TestCollectBalanceNotifyRecipients_DeduplicatesCaseInsensitive(t *testing.T) {

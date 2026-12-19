@@ -62339,6 +62339,8 @@ type UserMutation struct {
 	balance_notify_threshold      *float64
 	addbalance_notify_threshold   *float64
 	balance_notify_extra_emails   *string
+	balance_notify_webhook_type   *string
+	balance_notify_webhook_url    *string
 	total_recharged               *float64
 	addtotal_recharged            *float64
 	rpm_limit                     *int
@@ -63473,6 +63475,78 @@ func (m *UserMutation) ResetBalanceNotifyExtraEmails() {
 	m.balance_notify_extra_emails = nil
 }
 
+// SetBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field.
+func (m *UserMutation) SetBalanceNotifyWebhookType(s string) {
+	m.balance_notify_webhook_type = &s
+}
+
+// BalanceNotifyWebhookType returns the value of the "balance_notify_webhook_type" field in the mutation.
+func (m *UserMutation) BalanceNotifyWebhookType() (r string, exists bool) {
+	v := m.balance_notify_webhook_type
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBalanceNotifyWebhookType returns the old "balance_notify_webhook_type" field's value of the User entity.
+// If the User object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UserMutation) OldBalanceNotifyWebhookType(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBalanceNotifyWebhookType is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBalanceNotifyWebhookType requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBalanceNotifyWebhookType: %w", err)
+	}
+	return oldValue.BalanceNotifyWebhookType, nil
+}
+
+// ResetBalanceNotifyWebhookType resets all changes to the "balance_notify_webhook_type" field.
+func (m *UserMutation) ResetBalanceNotifyWebhookType() {
+	m.balance_notify_webhook_type = nil
+}
+
+// SetBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field.
+func (m *UserMutation) SetBalanceNotifyWebhookURL(s string) {
+	m.balance_notify_webhook_url = &s
+}
+
+// BalanceNotifyWebhookURL returns the value of the "balance_notify_webhook_url" field in the mutation.
+func (m *UserMutation) BalanceNotifyWebhookURL() (r string, exists bool) {
+	v := m.balance_notify_webhook_url
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBalanceNotifyWebhookURL returns the old "balance_notify_webhook_url" field's value of the User entity.
+// If the User object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UserMutation) OldBalanceNotifyWebhookURL(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBalanceNotifyWebhookURL is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBalanceNotifyWebhookURL requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBalanceNotifyWebhookURL: %w", err)
+	}
+	return oldValue.BalanceNotifyWebhookURL, nil
+}
+
+// ResetBalanceNotifyWebhookURL resets all changes to the "balance_notify_webhook_url" field.
+func (m *UserMutation) ResetBalanceNotifyWebhookURL() {
+	m.balance_notify_webhook_url = nil
+}
+
 // SetTotalRecharged sets the "total_recharged" field.
 func (m *UserMutation) SetTotalRecharged(f float64) {
 	m.total_recharged = &f
@@ -64321,7 +64395,7 @@ func (m *UserMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UserMutation) Fields() []string {
-	fields := make([]string, 0, 25)
+	fields := make([]string, 0, 27)
 	if m.created_at != nil {
 		fields = append(fields, user.FieldCreatedAt)
 	}
@@ -64391,6 +64465,12 @@ func (m *UserMutation) Fields() []string {
 	if m.balance_notify_extra_emails != nil {
 		fields = append(fields, user.FieldBalanceNotifyExtraEmails)
 	}
+	if m.balance_notify_webhook_type != nil {
+		fields = append(fields, user.FieldBalanceNotifyWebhookType)
+	}
+	if m.balance_notify_webhook_url != nil {
+		fields = append(fields, user.FieldBalanceNotifyWebhookURL)
+	}
 	if m.total_recharged != nil {
 		fields = append(fields, user.FieldTotalRecharged)
 	}
@@ -64451,6 +64531,10 @@ func (m *UserMutation) Field(name string) (ent.Value, bool) {
 		return m.BalanceNotifyThreshold()
 	case user.FieldBalanceNotifyExtraEmails:
 		return m.BalanceNotifyExtraEmails()
+	case user.FieldBalanceNotifyWebhookType:
+		return m.BalanceNotifyWebhookType()
+	case user.FieldBalanceNotifyWebhookURL:
+		return m.BalanceNotifyWebhookURL()
 	case user.FieldTotalRecharged:
 		return m.TotalRecharged()
 	case user.FieldRpmLimit:
@@ -64510,6 +64594,10 @@ func (m *UserMutation) OldField(ctx context.Context, name string) (ent.Value, er
 		return m.OldBalanceNotifyThreshold(ctx)
 	case user.FieldBalanceNotifyExtraEmails:
 		return m.OldBalanceNotifyExtraEmails(ctx)
+	case user.FieldBalanceNotifyWebhookType:
+		return m.OldBalanceNotifyWebhookType(ctx)
+	case user.FieldBalanceNotifyWebhookURL:
+		return m.OldBalanceNotifyWebhookURL(ctx)
 	case user.FieldTotalRecharged:
 		return m.OldTotalRecharged(ctx)
 	case user.FieldRpmLimit:
@@ -64683,6 +64771,20 @@ func (m *UserMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetBalanceNotifyExtraEmails(v)
+		return nil
+	case user.FieldBalanceNotifyWebhookType:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBalanceNotifyWebhookType(v)
+		return nil
+	case user.FieldBalanceNotifyWebhookURL:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBalanceNotifyWebhookURL(v)
 		return nil
 	case user.FieldTotalRecharged:
 		v, ok := value.(float64)
@@ -64929,6 +65031,12 @@ func (m *UserMutation) ResetField(name string) error {
 		return nil
 	case user.FieldBalanceNotifyExtraEmails:
 		m.ResetBalanceNotifyExtraEmails()
+		return nil
+	case user.FieldBalanceNotifyWebhookType:
+		m.ResetBalanceNotifyWebhookType()
+		return nil
+	case user.FieldBalanceNotifyWebhookURL:
+		m.ResetBalanceNotifyWebhookURL()
 		return nil
 	case user.FieldTotalRecharged:
 		m.ResetTotalRecharged()

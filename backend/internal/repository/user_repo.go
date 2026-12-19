@@ -327,6 +327,8 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 		updateOp = updateOp.
 			SetBalanceNotifyEnabled(userIn.BalanceNotifyEnabled).
 			SetBalanceNotifyThresholdType(userIn.BalanceNotifyThresholdType).
+			SetBalanceNotifyWebhookType(userIn.BalanceNotifyWebhookType).
+			SetBalanceNotifyWebhookURL(userIn.BalanceNotifyWebhookURL).
 			SetNillableBalanceNotifyThreshold(userIn.BalanceNotifyThreshold)
 		if userIn.BalanceNotifyThreshold == nil {
 			updateOp = updateOp.ClearBalanceNotifyThreshold()

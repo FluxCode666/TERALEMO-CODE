@@ -404,6 +404,34 @@ func (_u *UserUpdate) SetNillableBalanceNotifyExtraEmails(v *string) *UserUpdate
 	return _u
 }
 
+// SetBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field.
+func (_u *UserUpdate) SetBalanceNotifyWebhookType(v string) *UserUpdate {
+	_u.mutation.SetBalanceNotifyWebhookType(v)
+	return _u
+}
+
+// SetNillableBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field if the given value is not nil.
+func (_u *UserUpdate) SetNillableBalanceNotifyWebhookType(v *string) *UserUpdate {
+	if v != nil {
+		_u.SetBalanceNotifyWebhookType(*v)
+	}
+	return _u
+}
+
+// SetBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field.
+func (_u *UserUpdate) SetBalanceNotifyWebhookURL(v string) *UserUpdate {
+	_u.mutation.SetBalanceNotifyWebhookURL(v)
+	return _u
+}
+
+// SetNillableBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field if the given value is not nil.
+func (_u *UserUpdate) SetNillableBalanceNotifyWebhookURL(v *string) *UserUpdate {
+	if v != nil {
+		_u.SetBalanceNotifyWebhookURL(*v)
+	}
+	return _u
+}
+
 // SetTotalRecharged sets the "total_recharged" field.
 func (_u *UserUpdate) SetTotalRecharged(v float64) *UserUpdate {
 	_u.mutation.ResetTotalRecharged()
@@ -1103,6 +1131,12 @@ func (_u *UserUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.BalanceNotifyExtraEmails(); ok {
 		_spec.SetField(user.FieldBalanceNotifyExtraEmails, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.BalanceNotifyWebhookType(); ok {
+		_spec.SetField(user.FieldBalanceNotifyWebhookType, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.BalanceNotifyWebhookURL(); ok {
+		_spec.SetField(user.FieldBalanceNotifyWebhookURL, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.TotalRecharged(); ok {
 		_spec.SetField(user.FieldTotalRecharged, field.TypeFloat64, value)
@@ -2097,6 +2131,34 @@ func (_u *UserUpdateOne) SetNillableBalanceNotifyExtraEmails(v *string) *UserUpd
 	return _u
 }
 
+// SetBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field.
+func (_u *UserUpdateOne) SetBalanceNotifyWebhookType(v string) *UserUpdateOne {
+	_u.mutation.SetBalanceNotifyWebhookType(v)
+	return _u
+}
+
+// SetNillableBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field if the given value is not nil.
+func (_u *UserUpdateOne) SetNillableBalanceNotifyWebhookType(v *string) *UserUpdateOne {
+	if v != nil {
+		_u.SetBalanceNotifyWebhookType(*v)
+	}
+	return _u
+}
+
+// SetBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field.
+func (_u *UserUpdateOne) SetBalanceNotifyWebhookURL(v string) *UserUpdateOne {
+	_u.mutation.SetBalanceNotifyWebhookURL(v)
+	return _u
+}
+
+// SetNillableBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field if the given value is not nil.
+func (_u *UserUpdateOne) SetNillableBalanceNotifyWebhookURL(v *string) *UserUpdateOne {
+	if v != nil {
+		_u.SetBalanceNotifyWebhookURL(*v)
+	}
+	return _u
+}
+
 // SetTotalRecharged sets the "total_recharged" field.
 func (_u *UserUpdateOne) SetTotalRecharged(v float64) *UserUpdateOne {
 	_u.mutation.ResetTotalRecharged()
@@ -2826,6 +2888,12 @@ func (_u *UserUpdateOne) sqlSave(ctx context.Context) (_node *User, err error) {
 	}
 	if value, ok := _u.mutation.BalanceNotifyExtraEmails(); ok {
 		_spec.SetField(user.FieldBalanceNotifyExtraEmails, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.BalanceNotifyWebhookType(); ok {
+		_spec.SetField(user.FieldBalanceNotifyWebhookType, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.BalanceNotifyWebhookURL(); ok {
+		_spec.SetField(user.FieldBalanceNotifyWebhookURL, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.TotalRecharged(); ok {
 		_spec.SetField(user.FieldTotalRecharged, field.TypeFloat64, value)
