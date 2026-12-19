@@ -63,6 +63,7 @@ func RegisterUserRoutes(
 			// 通知邮箱管理
 			notifyEmail := user.Group("/notify-email")
 			{
+				notifyEmail.POST("/add", h.User.AddNotifyEmail)
 				notifyEmail.POST("/send-code", h.User.SendNotifyEmailCode)
 				notifyEmail.POST("/verify", h.User.VerifyNotifyEmail)
 				notifyEmail.PUT("/toggle", h.User.ToggleNotifyEmail)

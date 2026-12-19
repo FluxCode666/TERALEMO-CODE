@@ -39,6 +39,8 @@ export async function updateProfile(profile: {
   balance_notify_enabled?: boolean
   balance_notify_threshold?: number | null
   balance_notify_extra_emails?: NotifyEmailEntry[]
+  balance_notify_webhook_type?: string
+  balance_notify_webhook_url?: string
 }): Promise<User> {
   const { data } = await apiClient.put<User>('/user', profile)
   return data
@@ -59,6 +61,15 @@ export async function changePassword(
   }
 
   const { data } = await apiClient.put<{ message: string }>('/user/password', payload)
+  return data
+}
+
+/**
+ * Add a notify email without verification
+ * @param email - Email address to add
+ */
+export async function addNotifyEmail(email: string): Promise<User> {
+  const { data } = await apiClient.post<User>('/user/notify-email/add', { email })
   return data
 }
 
@@ -198,6 +209,7 @@ export const userAPI = {
   getProfile,
   updateProfile,
   changePassword,
+  addNotifyEmail,
   sendNotifyEmailCode,
   verifyNotifyEmail,
   removeNotifyEmail,

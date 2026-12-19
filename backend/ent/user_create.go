@@ -340,6 +340,34 @@ func (_c *UserCreate) SetNillableBalanceNotifyExtraEmails(v *string) *UserCreate
 	return _c
 }
 
+// SetBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field.
+func (_c *UserCreate) SetBalanceNotifyWebhookType(v string) *UserCreate {
+	_c.mutation.SetBalanceNotifyWebhookType(v)
+	return _c
+}
+
+// SetNillableBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field if the given value is not nil.
+func (_c *UserCreate) SetNillableBalanceNotifyWebhookType(v *string) *UserCreate {
+	if v != nil {
+		_c.SetBalanceNotifyWebhookType(*v)
+	}
+	return _c
+}
+
+// SetBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field.
+func (_c *UserCreate) SetBalanceNotifyWebhookURL(v string) *UserCreate {
+	_c.mutation.SetBalanceNotifyWebhookURL(v)
+	return _c
+}
+
+// SetNillableBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field if the given value is not nil.
+func (_c *UserCreate) SetNillableBalanceNotifyWebhookURL(v *string) *UserCreate {
+	if v != nil {
+		_c.SetBalanceNotifyWebhookURL(*v)
+	}
+	return _c
+}
+
 // SetTotalRecharged sets the "total_recharged" field.
 func (_c *UserCreate) SetTotalRecharged(v float64) *UserCreate {
 	_c.mutation.SetTotalRecharged(v)
@@ -666,6 +694,14 @@ func (_c *UserCreate) defaults() error {
 		v := user.DefaultBalanceNotifyExtraEmails
 		_c.mutation.SetBalanceNotifyExtraEmails(v)
 	}
+	if _, ok := _c.mutation.BalanceNotifyWebhookType(); !ok {
+		v := user.DefaultBalanceNotifyWebhookType
+		_c.mutation.SetBalanceNotifyWebhookType(v)
+	}
+	if _, ok := _c.mutation.BalanceNotifyWebhookURL(); !ok {
+		v := user.DefaultBalanceNotifyWebhookURL
+		_c.mutation.SetBalanceNotifyWebhookURL(v)
+	}
 	if _, ok := _c.mutation.TotalRecharged(); !ok {
 		v := user.DefaultTotalRecharged
 		_c.mutation.SetTotalRecharged(v)
@@ -759,6 +795,12 @@ func (_c *UserCreate) check() error {
 	}
 	if _, ok := _c.mutation.BalanceNotifyExtraEmails(); !ok {
 		return &ValidationError{Name: "balance_notify_extra_emails", err: errors.New(`ent: missing required field "User.balance_notify_extra_emails"`)}
+	}
+	if _, ok := _c.mutation.BalanceNotifyWebhookType(); !ok {
+		return &ValidationError{Name: "balance_notify_webhook_type", err: errors.New(`ent: missing required field "User.balance_notify_webhook_type"`)}
+	}
+	if _, ok := _c.mutation.BalanceNotifyWebhookURL(); !ok {
+		return &ValidationError{Name: "balance_notify_webhook_url", err: errors.New(`ent: missing required field "User.balance_notify_webhook_url"`)}
 	}
 	if _, ok := _c.mutation.TotalRecharged(); !ok {
 		return &ValidationError{Name: "total_recharged", err: errors.New(`ent: missing required field "User.total_recharged"`)}
@@ -884,6 +926,14 @@ func (_c *UserCreate) createSpec() (*User, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.BalanceNotifyExtraEmails(); ok {
 		_spec.SetField(user.FieldBalanceNotifyExtraEmails, field.TypeString, value)
 		_node.BalanceNotifyExtraEmails = value
+	}
+	if value, ok := _c.mutation.BalanceNotifyWebhookType(); ok {
+		_spec.SetField(user.FieldBalanceNotifyWebhookType, field.TypeString, value)
+		_node.BalanceNotifyWebhookType = value
+	}
+	if value, ok := _c.mutation.BalanceNotifyWebhookURL(); ok {
+		_spec.SetField(user.FieldBalanceNotifyWebhookURL, field.TypeString, value)
+		_node.BalanceNotifyWebhookURL = value
 	}
 	if value, ok := _c.mutation.TotalRecharged(); ok {
 		_spec.SetField(user.FieldTotalRecharged, field.TypeFloat64, value)
@@ -1481,6 +1531,30 @@ func (u *UserUpsert) UpdateBalanceNotifyExtraEmails() *UserUpsert {
 	return u
 }
 
+// SetBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field.
+func (u *UserUpsert) SetBalanceNotifyWebhookType(v string) *UserUpsert {
+	u.Set(user.FieldBalanceNotifyWebhookType, v)
+	return u
+}
+
+// UpdateBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field to the value that was provided on create.
+func (u *UserUpsert) UpdateBalanceNotifyWebhookType() *UserUpsert {
+	u.SetExcluded(user.FieldBalanceNotifyWebhookType)
+	return u
+}
+
+// SetBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field.
+func (u *UserUpsert) SetBalanceNotifyWebhookURL(v string) *UserUpsert {
+	u.Set(user.FieldBalanceNotifyWebhookURL, v)
+	return u
+}
+
+// UpdateBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field to the value that was provided on create.
+func (u *UserUpsert) UpdateBalanceNotifyWebhookURL() *UserUpsert {
+	u.SetExcluded(user.FieldBalanceNotifyWebhookURL)
+	return u
+}
+
 // SetTotalRecharged sets the "total_recharged" field.
 func (u *UserUpsert) SetTotalRecharged(v float64) *UserUpsert {
 	u.Set(user.FieldTotalRecharged, v)
@@ -1937,6 +2011,34 @@ func (u *UserUpsertOne) SetBalanceNotifyExtraEmails(v string) *UserUpsertOne {
 func (u *UserUpsertOne) UpdateBalanceNotifyExtraEmails() *UserUpsertOne {
 	return u.Update(func(s *UserUpsert) {
 		s.UpdateBalanceNotifyExtraEmails()
+	})
+}
+
+// SetBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field.
+func (u *UserUpsertOne) SetBalanceNotifyWebhookType(v string) *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.SetBalanceNotifyWebhookType(v)
+	})
+}
+
+// UpdateBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field to the value that was provided on create.
+func (u *UserUpsertOne) UpdateBalanceNotifyWebhookType() *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdateBalanceNotifyWebhookType()
+	})
+}
+
+// SetBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field.
+func (u *UserUpsertOne) SetBalanceNotifyWebhookURL(v string) *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.SetBalanceNotifyWebhookURL(v)
+	})
+}
+
+// UpdateBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field to the value that was provided on create.
+func (u *UserUpsertOne) UpdateBalanceNotifyWebhookURL() *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdateBalanceNotifyWebhookURL()
 	})
 }
 
@@ -2568,6 +2670,34 @@ func (u *UserUpsertBulk) SetBalanceNotifyExtraEmails(v string) *UserUpsertBulk {
 func (u *UserUpsertBulk) UpdateBalanceNotifyExtraEmails() *UserUpsertBulk {
 	return u.Update(func(s *UserUpsert) {
 		s.UpdateBalanceNotifyExtraEmails()
+	})
+}
+
+// SetBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field.
+func (u *UserUpsertBulk) SetBalanceNotifyWebhookType(v string) *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.SetBalanceNotifyWebhookType(v)
+	})
+}
+
+// UpdateBalanceNotifyWebhookType sets the "balance_notify_webhook_type" field to the value that was provided on create.
+func (u *UserUpsertBulk) UpdateBalanceNotifyWebhookType() *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdateBalanceNotifyWebhookType()
+	})
+}
+
+// SetBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field.
+func (u *UserUpsertBulk) SetBalanceNotifyWebhookURL(v string) *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.SetBalanceNotifyWebhookURL(v)
+	})
+}
+
+// UpdateBalanceNotifyWebhookURL sets the "balance_notify_webhook_url" field to the value that was provided on create.
+func (u *UserUpsertBulk) UpdateBalanceNotifyWebhookURL() *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdateBalanceNotifyWebhookURL()
 	})
 }
 

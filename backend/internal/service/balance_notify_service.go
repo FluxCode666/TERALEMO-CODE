@@ -84,7 +84,7 @@ func resolveBalanceThreshold(threshold float64, thresholdType string, totalRecha
 // CheckBalanceAfterDeduction checks if balance crossed below threshold after deduction.
 // Notification is sent only on first crossing: oldBalance >= threshold && newBalance < threshold.
 func (s *BalanceNotifyService) CheckBalanceAfterDeduction(ctx context.Context, user *User, oldBalance, cost float64) {
-	if !s.canNotifyBalance(user) {
+	if user == nil || s.settingRepo == nil || !user.BalanceNotifyEnabled {
 		return
 	}
 	effectiveThreshold, rechargeURL, ok := s.resolveUserEffectiveThreshold(ctx, user)
@@ -95,15 +95,7 @@ func (s *BalanceNotifyService) CheckBalanceAfterDeduction(ctx context.Context, u
 	if !crossedDownward(oldBalance, newBalance, effectiveThreshold) {
 		return
 	}
-	s.dispatchBalanceLowEmail(ctx, user, newBalance, effectiveThreshold, rechargeURL)
-}
-
-// canNotifyBalance checks nil guards and user-level toggle.
-func (s *BalanceNotifyService) canNotifyBalance(user *User) bool {
-	if user == nil || s.emailService == nil || s.settingRepo == nil {
-		return false
-	}
-	return user.BalanceNotifyEnabled
+	s.dispatchBalanceLowNotifications(ctx, user, newBalance, effectiveThreshold, rechargeURL)
 }
 
 // resolveUserEffectiveThreshold reads global + user config, returns the effective threshold.
@@ -132,19 +124,29 @@ func crossedDownward(oldV, newV, threshold float64) bool {
 	return oldV >= threshold && newV < threshold
 }
 
-// dispatchBalanceLowEmail collects recipients and sends the alert in a goroutine.
-func (s *BalanceNotifyService) dispatchBalanceLowEmail(ctx context.Context, user *User, newBalance, threshold float64, rechargeURL string) {
+// dispatchBalanceLowNotifications sends email and/or webhook alerts in a goroutine.
+func (s *BalanceNotifyService) dispatchBalanceLowNotifications(ctx context.Context, user *User, newBalance, threshold float64, rechargeURL string) {
 	siteName := s.getSiteName(ctx)
 	recipients := s.collectBalanceNotifyRecipients(user)
+	hasEmail := s.emailService != nil && len(recipients) > 0
+	hasWebhook := strings.TrimSpace(user.BalanceNotifyWebhookURL) != ""
+	if !hasEmail && !hasWebhook {
+		return
+	}
 	slog.Info("CheckBalanceAfterDeduction: sending notification",
-		"user_id", user.ID, "recipients", recipients, "new_balance", newBalance, "threshold", threshold)
+		"user_id", user.ID, "recipients", recipients, "has_webhook", hasWebhook, "new_balance", newBalance, "threshold", threshold)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("panic in balance notification", "recover", r)
 			}
 		}()
-		s.sendBalanceLowEmails(recipients, user.ID, user.Username, user.Email, newBalance, threshold, siteName, rechargeURL)
+		if hasEmail {
+			s.sendBalanceLowEmails(recipients, user.ID, user.Username, user.Email, newBalance, threshold, siteName, rechargeURL)
+		}
+		if hasWebhook {
+			s.sendBalanceLowWebhook(context.Background(), user, newBalance, threshold, rechargeURL)
+		}
 	}()
 }
 
@@ -334,10 +336,16 @@ func (s *BalanceNotifyService) getSiteName(ctx context.Context) string {
 
 // filterVerifiedEmails returns deduplicated, non-disabled, verified emails.
 func filterVerifiedEmails(entries []NotifyEmailEntry) []string {
+	return filterNotifyEmailEntries(entries, true)
+}
+
+// filterNotifyEmailEntries returns deduplicated, non-disabled emails.
+// When requireVerified is false, the verification flag is ignored.
+func filterNotifyEmailEntries(entries []NotifyEmailEntry, requireVerified bool) []string {
 	var recipients []string
 	seen := make(map[string]bool)
 	for _, entry := range entries {
-		if entry.Disabled || !entry.Verified {
+		if entry.Disabled || (requireVerified && !entry.Verified) {
 			continue
 		}
 		email := strings.TrimSpace(entry.Email)
@@ -354,10 +362,19 @@ func filterVerifiedEmails(entries []NotifyEmailEntry) []string {
 	return recipients
 }
 
-// collectBalanceNotifyRecipients returns verified, non-disabled email recipients.
-// Only emails with verified=true and disabled=false are included.
+// collectBalanceNotifyRecipients returns notification recipients.
+// The user's own account email is always the default recipient, followed by
+// any non-disabled extra emails. Extra emails do not require verification.
 func (s *BalanceNotifyService) collectBalanceNotifyRecipients(user *User) []string {
-	return filterVerifiedEmails(user.BalanceNotifyExtraEmails)
+	if user == nil {
+		return nil
+	}
+	entries := make([]NotifyEmailEntry, 0, len(user.BalanceNotifyExtraEmails)+1)
+	if email := strings.TrimSpace(user.Email); email != "" {
+		entries = append(entries, NotifyEmailEntry{Email: email, Verified: true})
+	}
+	entries = append(entries, user.BalanceNotifyExtraEmails...)
+	return filterNotifyEmailEntries(entries, false)
 }
 
 // sendEmails sends an email to all recipients with shared timeout and error logging.

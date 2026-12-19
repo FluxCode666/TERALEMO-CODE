@@ -257,12 +257,14 @@ const (
 
 // UpdateProfileRequest 更新用户资料请求
 type UpdateProfileRequest struct {
-	Email                  *string  `json:"email"`
-	Username               *string  `json:"username"`
-	AvatarURL              *string  `json:"avatar_url"`
-	Concurrency            *int     `json:"concurrency"`
-	BalanceNotifyEnabled   *bool    `json:"balance_notify_enabled"`
-	BalanceNotifyThreshold *float64 `json:"balance_notify_threshold"`
+	Email                    *string  `json:"email"`
+	Username                 *string  `json:"username"`
+	AvatarURL                *string  `json:"avatar_url"`
+	Concurrency              *int     `json:"concurrency"`
+	BalanceNotifyEnabled     *bool    `json:"balance_notify_enabled"`
+	BalanceNotifyThreshold   *float64 `json:"balance_notify_threshold"`
+	BalanceNotifyWebhookType *string  `json:"balance_notify_webhook_type"`
+	BalanceNotifyWebhookURL  *string  `json:"balance_notify_webhook_url"`
 }
 
 type UserAvatar struct {
@@ -559,6 +561,26 @@ func (s *UserService) updateProfile(ctx context.Context, userID int64, req Updat
 		} else {
 			user.BalanceNotifyThreshold = req.BalanceNotifyThreshold
 		}
+		fields.BalanceNotifySettings = true
+	}
+	if req.BalanceNotifyWebhookType != nil || req.BalanceNotifyWebhookURL != nil {
+		webhookType := user.BalanceNotifyWebhookType
+		webhookURL := user.BalanceNotifyWebhookURL
+		if req.BalanceNotifyWebhookType != nil {
+			webhookType = strings.TrimSpace(*req.BalanceNotifyWebhookType)
+		}
+		if req.BalanceNotifyWebhookURL != nil {
+			webhookURL = strings.TrimSpace(*req.BalanceNotifyWebhookURL)
+		}
+		if webhookURL == "" {
+			webhookType = ""
+		} else {
+			if err := validateBalanceNotifyWebhook(webhookType, webhookURL); err != nil {
+				return nil, oldConcurrency, err
+			}
+		}
+		user.BalanceNotifyWebhookType = webhookType
+		user.BalanceNotifyWebhookURL = webhookURL
 		fields.BalanceNotifySettings = true
 	}
 
@@ -1328,6 +1350,15 @@ func (s *UserService) sendNotifyVerifyEmail(ctx context.Context, emailService *E
 	subject := fmt.Sprintf("[%s] 通知邮箱验证码 / Notification Email Verification", siteName)
 	body := buildNotifyVerifyEmailBody(code, siteName)
 	return emailService.SendEmail(ctx, email, subject, body)
+}
+
+// AddNotifyEmail adds an extra notification email without verification.
+func (s *UserService) AddNotifyEmail(ctx context.Context, userID int64, email string) error {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return infraerrors.BadRequest("INVALID_EMAIL", "email is required")
+	}
+	return s.addOrVerifyNotifyEmail(ctx, userID, email)
 }
 
 // VerifyAndAddNotifyEmail verifies the code and adds the email to user's extra emails.
