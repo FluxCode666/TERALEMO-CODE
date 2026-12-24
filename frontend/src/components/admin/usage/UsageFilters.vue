@@ -78,6 +78,18 @@
           </div>
         </div>
 
+        <!-- Platform Filter -->
+        <div class="w-full sm:w-auto sm:min-w-[180px]">
+          <label class="input-label">{{ t('admin.usage.platform') }}</label>
+          <Select v-model="filters.platform" :options="platformOptions" @change="emitChange" />
+        </div>
+
+        <!-- Model Family Filter -->
+        <div class="w-full sm:w-auto sm:min-w-[180px]">
+          <label class="input-label">{{ t('admin.usage.modelFamily') }}</label>
+          <Select v-model="filters.model_family" :options="modelFamilyOptions" @change="emitChange" />
+        </div>
+
         <!-- Model Filter -->
         <div class="w-full sm:w-auto sm:min-w-[220px]">
           <label class="input-label">{{ t('usage.model') }}</label>
@@ -203,6 +215,8 @@ import { ref, onMounted, onUnmounted, toRef, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
+import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
+import modelFamilies from '@/constants/modelFamilies.json'
 import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 import type { SimpleApiKey, SimpleUser } from '@/api/admin/usage'
 
@@ -268,6 +282,15 @@ let accountSearchTimeout: ReturnType<typeof setTimeout> | null = null
 const modelOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('admin.usage.allModels') },
   ...(props.modelOptions ?? []).map((m) => ({ value: m, label: m })),
+])
+const platformOptions = computed<SelectOption[]>(() => [
+  { value: null, label: t('admin.usage.allPlatforms') },
+  ...CONCRETE_PLATFORM_OPTIONS,
+])
+const modelFamilyOptions = computed<SelectOption[]>(() => [
+  { value: null, label: t('admin.usage.allModelFamilies') },
+  ...modelFamilies.map((family) => ({ value: family.id, label: family.label })),
+  { value: 'other', label: t('admin.usage.otherModelFamily') },
 ])
 const groupOptions = ref<SelectOption[]>([{ value: null, label: t('admin.usage.allGroups') }])
 

@@ -46,6 +46,8 @@ export interface UsageCleanupFilters {
   account_id?: number
   group_id?: number
   model?: string | null
+  platform?: string | null
+  model_family?: string | null
   request_type?: UsageRequestType | null
   stream?: boolean | null
   billing_type?: number | null
@@ -74,6 +76,8 @@ export interface CreateUsageCleanupTaskRequest {
   account_id?: number
   group_id?: number
   model?: string | null
+  platform?: string | null
+  model_family?: string | null
   request_type?: UsageRequestType | null
   stream?: boolean | null
   billing_type?: number | null
@@ -84,6 +88,8 @@ export interface AdminUsageQueryParams extends UsageQueryParams {
   user_id?: number
   exact_total?: boolean
   billing_mode?: string
+  platform?: string | null
+  model_family?: string | null
   upstream_model_mismatch?: boolean
   sort_by?: string
   sort_order?: 'asc' | 'desc'
@@ -122,6 +128,8 @@ export async function getStats(params: {
   account_id?: number
   group_id?: number
   model?: string
+  platform?: string | null
+  model_family?: string | null
   request_type?: UsageRequestType
   stream?: boolean
   native_compaction_v2?: boolean | null

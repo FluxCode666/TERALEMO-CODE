@@ -8,6 +8,8 @@ import (
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	gocache "github.com/patrickmn/go-cache"
 )
@@ -35,6 +37,50 @@ const usageLogSuccessFilterUL = "ul.actual_cost > 0"
 // resolved concrete account platform instead of grouping spend under "composite".
 // 配套要求查询里 LEFT JOIN groups g ON g.id = ul.group_id 与 LEFT JOIN accounts a ON a.id = ul.account_id。
 const usageLogEffectivePlatformExpr = "CASE WHEN g.platform = 'composite' THEN a.platform ELSE COALESCE(NULLIF(g.platform,''), a.platform) END"
+
+// appendUsageLogPlatformAndFamilyConditions 按有效平台与请求模型家族过滤 usage_logs。
+// 平台条件与 usageLogEffectivePlatformExpr 同口径，用非关联子查询表达以避免逐行 JOIN。
+// 未知家族不匹配任何记录，避免清理任务因条件失效而扩大删除范围。
+func appendUsageLogPlatformAndFamilyConditions(conditions []string, args []any, platform, modelFamily, alias string) ([]string, []any) {
+	prefix := ""
+	if alias != "" {
+		prefix = alias + "."
+	}
+	if platform = strings.TrimSpace(platform); platform != "" {
+		conditions = append(conditions, fmt.Sprintf(
+			"(%[1]sgroup_id IN (SELECT id FROM groups WHERE platform = $%[2]d AND platform <> 'composite')"+
+				" OR (COALESCE(%[1]sgroup_id, 0) NOT IN (SELECT id FROM groups WHERE platform NOT IN ('composite', ''))"+
+				" AND %[1]saccount_id IN (SELECT id FROM accounts WHERE platform = $%[2]d)))",
+			prefix, len(args)+1))
+		args = append(args, platform)
+	}
+	if modelFamily = strings.TrimSpace(modelFamily); modelFamily != "" {
+		modelExpr := resolveModelDimensionExpressionWithAlias(usagestats.ModelSourceRequested, alias)
+		conditions, args = appendModelFamilyCondition(conditions, args, modelExpr, modelFamily)
+	}
+	return conditions, args
+}
+
+func appendModelFamilyCondition(conditions []string, args []any, modelExpr, modelFamily string) ([]string, []any) {
+	pattern, negate, ok := domain.ModelFamilyPattern(modelFamily)
+	if !ok {
+		return append(conditions, "FALSE"), args
+	}
+	operator := "~"
+	if negate {
+		operator = "!~"
+	}
+	conditions = append(conditions, fmt.Sprintf("LOWER(%s) %s $%d", modelExpr, operator, len(args)+1))
+	return conditions, append(args, pattern)
+}
+
+func appendUsageLogPlatformAndFamilyQueryFilter(query string, args []any, platform, modelFamily, alias string) (string, []any) {
+	conditions, args := appendUsageLogPlatformAndFamilyConditions(nil, args, platform, modelFamily, alias)
+	if len(conditions) == 0 {
+		return query, args
+	}
+	return query + " AND " + strings.Join(conditions, " AND "), args
+}
 
 // dateFormatWhitelist 将 granularity 参数映射为 PostgreSQL TO_CHAR 格式字符串，防止外部输入直接拼入 SQL
 var dateFormatWhitelist = map[string]string{

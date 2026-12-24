@@ -3,10 +3,10 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import UsageCleanupDialog from '../UsageCleanupDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 
-const { listCleanupTasks, showError } = vi.hoisted(() => ({ listCleanupTasks: vi.fn(), showError: vi.fn() }))
+const { listCleanupTasks, createCleanupTask, showError } = vi.hoisted(() => ({ listCleanupTasks: vi.fn(), createCleanupTask: vi.fn(), showError: vi.fn() }))
 vi.mock('@/components/admin/usage/UsageFilters.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('@/api/admin/usage', () => ({ adminUsageAPI: { listCleanupTasks } }))
-vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError }) }))
+vi.mock('@/api/admin/usage', () => ({ adminUsageAPI: { listCleanupTasks, createCleanupTask } }))
+vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError, showSuccess: vi.fn() }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.clearAllMocks(); vi.spyOn(console, 'error').mockImplementation(() => {}) })
@@ -57,4 +57,14 @@ describe('cleanup task pagination', () => {
     expect(wrapper.findComponent(Pagination).props('page')).toBe(1)
     expect(wrapper.text()).toContain('#1')
   })
+})
+
+it('limits the cleanup task to the selected platform and model family', async () => {
+  const wrapper = await openDialog()
+  await wrapper.setProps({ show: false, filters: { platform: 'openai', model_family: 'gpt' } })
+  listCleanupTasks.mockResolvedValue(page(1))
+  await wrapper.setProps({ show: true })
+  await flushPromises()
+  await (wrapper.vm as any).submitCleanup()
+  expect(createCleanupTask).toHaveBeenCalledWith(expect.objectContaining({ platform: 'openai', model_family: 'gpt' }))
 })

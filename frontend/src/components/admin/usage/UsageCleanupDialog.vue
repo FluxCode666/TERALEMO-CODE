@@ -316,6 +316,12 @@ const buildPayload = (): CreateUsageCleanupTaskRequest | null => {
   if (localFilters.value.model) {
     payload.model = localFilters.value.model
   }
+  if (localFilters.value.platform) {
+    payload.platform = localFilters.value.platform
+  }
+  if (localFilters.value.model_family) {
+    payload.model_family = localFilters.value.model_family
+  }
   if (localFilters.value.request_type) {
     payload.request_type = localFilters.value.request_type
     const legacyStream = requestTypeToLegacyStream(localFilters.value.request_type)

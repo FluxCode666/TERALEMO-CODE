@@ -47,6 +47,8 @@ type dashboardSnapshotV2Filters struct {
 	NativeCompactionV2    *bool
 	BillingType           *int8
 	UpstreamModelMismatch *bool
+	Platform              string
+	ModelFamily           string
 }
 
 type dashboardSnapshotV2CacheKey struct {
@@ -63,6 +65,8 @@ type dashboardSnapshotV2CacheKey struct {
 	NativeCompactionV2    *bool  `json:"native_compaction_v2"`
 	BillingType           *int8  `json:"billing_type"`
 	UpstreamModelMismatch *bool  `json:"upstream_model_mismatch"`
+	Platform              string `json:"platform"`
+	ModelFamily           string `json:"model_family"`
 	IncludeStats          bool   `json:"include_stats"`
 	IncludeTrend          bool   `json:"include_trend"`
 	IncludeModels         bool   `json:"include_models"`
@@ -110,6 +114,8 @@ func (h *DashboardHandler) GetSnapshotV2(c *gin.Context) {
 		NativeCompactionV2:    filters.NativeCompactionV2,
 		BillingType:           filters.BillingType,
 		UpstreamModelMismatch: filters.UpstreamModelMismatch,
+		Platform:              filters.Platform,
+		ModelFamily:           filters.ModelFamily,
 		IncludeStats:          includeStats,
 		IncludeTrend:          includeTrend,
 		IncludeModels:         includeModels,
@@ -192,6 +198,8 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 			filters.NativeCompactionV2,
 			filters.BillingType,
 			filters.UpstreamModelMismatch,
+			filters.Platform,
+			filters.ModelFamily,
 		)
 		if err != nil {
 			return nil, errors.New("failed to get usage trend")
@@ -214,6 +222,8 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 			filters.NativeCompactionV2,
 			filters.BillingType,
 			filters.UpstreamModelMismatch,
+			filters.Platform,
+			filters.ModelFamily,
 		)
 		if err != nil {
 			return nil, errors.New("failed to get model statistics")
@@ -235,6 +245,8 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 			filters.NativeCompactionV2,
 			filters.BillingType,
 			filters.UpstreamModelMismatch,
+			filters.Platform,
+			filters.ModelFamily,
 		)
 		if err != nil {
 			return nil, errors.New("failed to get group statistics")
@@ -326,6 +338,13 @@ func parseDashboardSnapshotV2Filters(c *gin.Context) (*dashboardSnapshotV2Filter
 		}
 		filters.UpstreamModelMismatch = &value
 	}
+
+	platform, modelFamily, err := parseUsagePlatformAndFamily(c)
+	if err != nil {
+		return nil, err
+	}
+	filters.Platform = platform
+	filters.ModelFamily = modelFamily
 
 	return filters, nil
 }
