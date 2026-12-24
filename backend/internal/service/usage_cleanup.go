@@ -24,7 +24,7 @@ const (
 //
 // 说明：
 // - nil 表示未设置该过滤条件
-// - 过滤条件均为精确匹配
+// - 除 model_family 按家族命名规则匹配外，过滤条件均为精确匹配
 type UsageCleanupFilters struct {
 	StartTime   time.Time `json:"start_time"`
 	EndTime     time.Time `json:"end_time"`
@@ -33,6 +33,8 @@ type UsageCleanupFilters struct {
 	AccountID   *int64    `json:"account_id,omitempty"`
 	GroupID     *int64    `json:"group_id,omitempty"`
 	Model       *string   `json:"model,omitempty"`
+	Platform    *string   `json:"platform,omitempty"`
+	ModelFamily *string   `json:"model_family,omitempty"`
 	RequestType *int16    `json:"request_type,omitempty"`
 	Stream      *bool     `json:"stream,omitempty"`
 	BillingType *int8     `json:"billing_type,omitempty"`

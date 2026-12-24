@@ -2,11 +2,13 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -51,10 +53,25 @@ type CreateUsageCleanupTaskRequest struct {
 	AccountID   *int64  `json:"account_id"`
 	GroupID     *int64  `json:"group_id"`
 	Model       *string `json:"model"`
+	Platform    *string `json:"platform"`
+	ModelFamily *string `json:"model_family"`
 	RequestType *string `json:"request_type"`
 	Stream      *bool   `json:"stream"`
 	BillingType *int8   `json:"billing_type"`
 	Timezone    string  `json:"timezone"`
+}
+
+// parseUsagePlatformAndFamily 解析并校验 platform / model_family 查询参数，缺省为空。
+func parseUsagePlatformAndFamily(c *gin.Context) (platform, modelFamily string, err error) {
+	platform = strings.TrimSpace(c.Query("platform"))
+	if platform != "" && !domain.IsConcretePlatform(platform) {
+		return "", "", errors.New("invalid platform")
+	}
+	modelFamily = strings.TrimSpace(c.Query("model_family"))
+	if modelFamily != "" && !domain.IsModelFamily(modelFamily) {
+		return "", "", errors.New("invalid model_family")
+	}
+	return platform, modelFamily, nil
 }
 
 // List handles listing all usage records with filters
@@ -159,6 +176,12 @@ func (h *UsageHandler) List(c *gin.Context) {
 		upstreamModelMismatch = &value
 	}
 
+	platform, modelFamily, err := parseUsagePlatformAndFamily(c)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+
 	// Parse date range
 	var startTime, endTime *time.Time
 	userTZ := c.Query("timezone") // Get user's timezone from request
@@ -196,6 +219,8 @@ func (h *UsageHandler) List(c *gin.Context) {
 		RequestID:             requestID,
 		Model:                 model,
 		ModelFilterSource:     usagestats.ModelSourceRequested,
+		Platform:              platform,
+		ModelFamily:           modelFamily,
 		RequestType:           requestType,
 		Stream:                stream,
 		NativeCompactionV2:    nativeCompactionV2,
@@ -310,6 +335,12 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 		upstreamModelMismatch = &value
 	}
 
+	platform, modelFamily, err := parseUsagePlatformAndFamily(c)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+
 	// Parse date range
 	userTZ := c.Query("timezone")
 	now := timezone.NowInUserLocation(userTZ)
@@ -355,6 +386,8 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 		GroupID:               groupID,
 		Model:                 model,
 		ModelFilterSource:     usagestats.ModelSourceRequested,
+		Platform:              platform,
+		ModelFamily:           modelFamily,
 		RequestType:           requestType,
 		Stream:                stream,
 		NativeCompactionV2:    nativeCompactionV2,
@@ -550,6 +583,8 @@ func (h *UsageHandler) CreateCleanupTask(c *gin.Context) {
 		AccountID:   req.AccountID,
 		GroupID:     req.GroupID,
 		Model:       req.Model,
+		Platform:    req.Platform,
+		ModelFamily: req.ModelFamily,
 		RequestType: requestType,
 		Stream:      stream,
 		BillingType: req.BillingType,
@@ -575,6 +610,14 @@ func (h *UsageHandler) CreateCleanupTask(c *gin.Context) {
 	if filters.Model != nil {
 		model = *filters.Model
 	}
+	var platform any
+	if filters.Platform != nil {
+		platform = *filters.Platform
+	}
+	var modelFamily any
+	if filters.ModelFamily != nil {
+		modelFamily = *filters.ModelFamily
+	}
 	var streamValue any
 	if filters.Stream != nil {
 		streamValue = *filters.Stream
@@ -596,7 +639,7 @@ func (h *UsageHandler) CreateCleanupTask(c *gin.Context) {
 		Body:       req,
 	}
 	executeAdminIdempotentJSON(c, "admin.usage.cleanup_tasks.create", idempotencyPayload, service.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
-		logger.LegacyPrintf("handler.admin.usage", "[UsageCleanup] 请求创建清理任务: operator=%d start=%s end=%s user_id=%v api_key_id=%v account_id=%v group_id=%v model=%v request_type=%v stream=%v billing_type=%v tz=%q",
+		logger.LegacyPrintf("handler.admin.usage", "[UsageCleanup] 请求创建清理任务: operator=%d start=%s end=%s user_id=%v api_key_id=%v account_id=%v group_id=%v model=%v platform=%v model_family=%v request_type=%v stream=%v billing_type=%v tz=%q",
 			subject.UserID,
 			filters.StartTime.Format(time.RFC3339),
 			filters.EndTime.Format(time.RFC3339),
@@ -605,6 +648,8 @@ func (h *UsageHandler) CreateCleanupTask(c *gin.Context) {
 			accountID,
 			groupID,
 			model,
+			platform,
+			modelFamily,
 			requestTypeName,
 			streamValue,
 			billingType,

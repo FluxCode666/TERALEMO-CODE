@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -67,6 +68,12 @@ func describeUsageCleanupFilters(filters UsageCleanupFilters) string {
 	}
 	if filters.Model != nil {
 		parts = append(parts, "model="+strings.TrimSpace(*filters.Model))
+	}
+	if filters.Platform != nil {
+		parts = append(parts, "platform="+strings.TrimSpace(*filters.Platform))
+	}
+	if filters.ModelFamily != nil {
+		parts = append(parts, "model_family="+strings.TrimSpace(*filters.ModelFamily))
 	}
 	if filters.RequestType != nil {
 		parts = append(parts, "request_type="+RequestTypeFromInt16(*filters.RequestType).String())
@@ -295,6 +302,12 @@ func (s *UsageCleanupService) validateFilters(filters UsageCleanupFilters) error
 	if filters.EndTime.Before(filters.StartTime) {
 		return infraerrors.BadRequest("USAGE_CLEANUP_INVALID_RANGE", "end_date must be after start_date")
 	}
+	if filters.Platform != nil && !domain.IsConcretePlatform(*filters.Platform) {
+		return infraerrors.BadRequest("USAGE_CLEANUP_INVALID_PLATFORM", "invalid platform")
+	}
+	if filters.ModelFamily != nil && !domain.IsModelFamily(*filters.ModelFamily) {
+		return infraerrors.BadRequest("USAGE_CLEANUP_INVALID_MODEL_FAMILY", "invalid model_family")
+	}
 	maxDays := s.maxRangeDays()
 	if maxDays > 0 {
 		delta := filters.EndTime.Sub(filters.StartTime)
@@ -363,14 +376,9 @@ func sanitizeUsageCleanupFilters(filters *UsageCleanupFilters) {
 	if filters.GroupID != nil && *filters.GroupID <= 0 {
 		filters.GroupID = nil
 	}
-	if filters.Model != nil {
-		model := strings.TrimSpace(*filters.Model)
-		if model == "" {
-			filters.Model = nil
-		} else {
-			filters.Model = &model
-		}
-	}
+	filters.Model = trimmedOptionalString(filters.Model)
+	filters.Platform = trimmedOptionalString(filters.Platform)
+	filters.ModelFamily = trimmedOptionalString(filters.ModelFamily)
 	if filters.RequestType != nil {
 		requestType := RequestType(*filters.RequestType)
 		if !requestType.IsValid() {
@@ -384,6 +392,17 @@ func sanitizeUsageCleanupFilters(filters *UsageCleanupFilters) {
 	if filters.BillingType != nil && *filters.BillingType < 0 {
 		filters.BillingType = nil
 	}
+}
+
+func trimmedOptionalString(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*value)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
 }
 
 func (s *UsageCleanupService) maxRangeDays() int {

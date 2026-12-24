@@ -305,3 +305,22 @@ describe('UsageFilters — native compaction filter', () => {
     expect(wrapper.emitted('change')).toBeTruthy()
   })
 })
+
+describe('UsageFilters — platform and model family', () => {
+  it('offers catalog options and writes the selection to the filters', async () => {
+    const wrapper = mountFilters()
+    for (const [key, all, value] of [
+      ['platform', 'admin.usage.allPlatforms', 'openai'],
+      ['model_family', 'admin.usage.allModelFamilies', 'claude'],
+    ]) {
+      const select = wrapper.findAllComponents({ name: 'Select' }).find((item) =>
+        (item.props('options') as Array<{ label: string }>)[0].label === all
+      )!
+      expect((select.props('options') as Array<{ value: unknown }>).map((option) => option.value)).toContain(value)
+      select.vm.$emit('update:modelValue', value)
+      select.vm.$emit('change')
+      expect((wrapper.props('modelValue') as Record<string, unknown>)[key]).toBe(value)
+    }
+    expect(wrapper.emitted('change')).toHaveLength(2)
+  })
+})

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -120,6 +121,13 @@ func (h *OpsHandler) GetErrorLogs(c *gin.Context) {
 	// Model 过滤：admin 走精确匹配（ModelFuzzy 默认 false，保持管理端语义）。
 	// buildOpsErrorLogsWhere 以 COALESCE(requested_model, model) 比对。
 	filter.Model = strings.TrimSpace(c.Query("model"))
+	if family := strings.TrimSpace(c.Query("model_family")); family != "" {
+		if !domain.IsModelFamily(family) {
+			response.BadRequest(c, "Invalid model_family")
+			return
+		}
+		filter.ModelFamily = family
+	}
 
 	// 请求错误语义:client-visible status>=400 守卫恒生效（未设
 	// IncludeRecoveredUpstream 时 phase=upstream 不再绕过守卫），故

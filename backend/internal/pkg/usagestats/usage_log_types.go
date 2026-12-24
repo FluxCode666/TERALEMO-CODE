@@ -193,6 +193,8 @@ type UserBreakdownDimension struct {
 	Stream             *bool  // filter by stream flag (non-nil to enable)
 	NativeCompactionV2 *bool  // filter by native compaction v2 flag (non-nil to enable)
 	BillingType        *int8  // filter by billing_type (non-nil to enable)
+	Platform           string // filter by effective platform (non-empty to enable)
+	ModelFamily        string // filter by requested model family (non-empty to enable)
 	// SortBy 指定排序列(空 = 默认按 actual_cost)。合法值由 repo 层 allowlist 校验。
 	SortBy string
 }
@@ -280,7 +282,11 @@ type UsageLogFilters struct {
 	RequestID                   string
 	Model                       string
 	// ModelFilterSource controls how Model is matched. Empty preserves raw usage_logs.model semantics.
-	ModelFilterSource     string
+	ModelFilterSource string
+	// Platform matches the effective platform (composite groups resolve to the account platform).
+	Platform string
+	// ModelFamily matches the requested model against domain.ModelFamilyPattern.
+	ModelFamily           string
 	RequestType           *int16
 	Stream                *bool
 	NativeCompactionV2    *bool

@@ -294,6 +294,32 @@ describe('admin UsageView native compaction filter', () => {
     vi.useRealTimers()
   })
 
+  it('propagates platform and model family to every request and clears them on reset', async () => {
+    listErrorLogs.mockReset().mockResolvedValue({ items: [], total: 0 })
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+
+    const vm = wrapper.vm as any
+    const expected = { platform: 'openai', model_family: 'gpt' }
+    Object.assign(vm.filters, expected)
+    vm.activeTab = 'errors'
+    vm.applyFilters()
+    await flushPromises()
+
+    expect(vm.breakdownFilters).toMatchObject(expected)
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining(expected), expect.anything())
+    for (const request of [getStats, getModelStats, getSnapshotV2, listErrorLogs]) {
+      expect(request).toHaveBeenLastCalledWith(expect.objectContaining(expected))
+    }
+
+    vm.resetFilters()
+    await flushPromises()
+    expect(vm.filters).toMatchObject({ platform: null, model_family: null })
+    expect(vm.breakdownFilters).not.toHaveProperty('platform')
+    expect(vm.breakdownFilters).not.toHaveProperty('model_family')
+  })
+
   it('propagates the filter to list/stats/model/snapshot requests and clears it on reset', async () => {
     const wrapper = mountRouteFilteredUsageView()
     vi.advanceTimersByTime(120)

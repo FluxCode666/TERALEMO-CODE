@@ -1029,6 +1029,9 @@ func buildOpsErrorLogsWhere(filter *service.OpsErrorLogFilter) (string, []any) {
 			clauses = append(clauses, "COALESCE(e.requested_model, e.model, '') = $"+itoa(len(args)))
 		}
 	}
+	if family := strings.TrimSpace(filter.ModelFamily); family != "" {
+		clauses, args = appendModelFamilyCondition(clauses, args, "COALESCE(e.requested_model, e.model, '')", family)
+	}
 	if filter.ExcludeCountTokens {
 		clauses = append(clauses, "COALESCE(e.is_count_tokens, false) = false")
 	}

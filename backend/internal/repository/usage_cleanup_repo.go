@@ -441,6 +441,14 @@ func buildUsageCleanupWhere(filters service.UsageCleanupFilters) (string, []any)
 		conditions = append(conditions, fmt.Sprintf("billing_type = $%d", idx))
 		args = append(args, *filters.BillingType)
 	}
+	platform, modelFamily := "", ""
+	if filters.Platform != nil {
+		platform = *filters.Platform
+	}
+	if filters.ModelFamily != nil {
+		modelFamily = *filters.ModelFamily
+	}
+	conditions, args = appendUsageLogPlatformAndFamilyConditions(conditions, args, platform, modelFamily, "")
 	return strings.Join(conditions, " AND "), args
 }
 

@@ -1,0 +1,17 @@
+[
+  { "id": "claude", "label": "Claude" },
+  { "id": "gpt", "label": "GPT" },
+  { "id": "gemini", "label": "Gemini" },
+  { "id": "grok", "label": "Grok" },
+  { "id": "kimi", "label": "Kimi" },
+  { "id": "glm", "label": "GLM" },
+  { "id": "deepseek", "label": "DeepSeek" },
+  { "id": "minimax", "label": "MiniMax" },
+  { "id": "qwen", "label": "Qwen" },
+  { "id": "doubao", "label": "Doubao" },
+  { "id": "hunyuan", "label": "Hunyuan" },
+  { "id": "mimo", "label": "MiMo" },
+  { "id": "llama", "label": "Llama" },
+  { "id": "mistral", "label": "Mistral" },
+  { "id": "jev", "label": "Jev" }
+]
