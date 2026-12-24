@@ -944,7 +944,7 @@ func (s *GatewayService) resolveGatewayGroup(ctx context.Context, groupID *int64
 			return nil, nil, err
 		}
 
-		if !group.ClaudeCodeOnly || IsClaudeCodeClient(ctx) {
+		if ClaudeCodeClientRejectReason(ctx, group) == "" {
 			return group, &currentID, nil
 		}
 
@@ -956,7 +956,7 @@ func (s *GatewayService) resolveGatewayGroup(ctx context.Context, groupID *int64
 }
 
 // checkClaudeCodeRestriction 检查分组的 Claude Code 客户端限制
-// 如果分组启用了 claude_code_only 且请求不是来自 Claude Code 客户端：
+// 如果分组启用了 claude_code_only 且请求未通过客户端校验（claude_code_strict 时为严格校验）：
 //   - 有降级分组：返回降级分组的 ID
 //   - 无降级分组：返回 ErrClaudeCodeOnly 错误
 func (s *GatewayService) checkClaudeCodeRestriction(ctx context.Context, groupID *int64) (*Group, *int64, error) {

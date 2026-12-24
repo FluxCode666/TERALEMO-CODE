@@ -1420,6 +1420,32 @@ func TestAdminService_UpdateGroup_ForceOpenAIFastInvalidatesAuthCache(t *testing
 	require.Equal(t, []int64{existingGroup.ID}, invalidator.groupIDs)
 }
 
+func TestAdminService_GroupClaudeCodeStrict(t *testing.T) {
+	repo := &groupRepoStubForAdmin{}
+	svc := &adminServiceImpl{groupRepo: repo}
+	_, err := svc.CreateGroup(context.Background(), &CreateGroupInput{
+		Name: "strict", Platform: PlatformAnthropic, RateMultiplier: 1, ClaudeCodeOnly: true, ClaudeCodeStrict: true,
+	})
+	require.NoError(t, err)
+	require.True(t, repo.created.ClaudeCodeStrict)
+
+	invalidator := &authCacheInvalidatorStub{}
+	repo = &groupRepoStubForAdmin{getByID: &Group{
+		ID: 1, Name: "strict", Platform: PlatformAnthropic, Status: StatusActive, ClaudeCodeOnly: true, ClaudeCodeStrict: true,
+	}}
+	svc = &adminServiceImpl{groupRepo: repo, authCacheInvalidator: invalidator}
+
+	_, err = svc.UpdateGroup(context.Background(), 1, &UpdateGroupInput{Name: "renamed"})
+	require.NoError(t, err)
+	require.True(t, repo.updated.ClaudeCodeStrict, "omitted field must keep its value")
+
+	disabled := false
+	_, err = svc.UpdateGroup(context.Background(), 1, &UpdateGroupInput{ClaudeCodeStrict: &disabled})
+	require.NoError(t, err)
+	require.False(t, repo.updated.ClaudeCodeStrict)
+	require.Equal(t, []int64{1, 1}, invalidator.groupIDs, "the switch must take effect without waiting for cache expiry")
+}
+
 func TestAdminService_UpdateCompositeGroupPreservesLive(t *testing.T) {
 	existingGroup := &Group{
 		ID:       1,
