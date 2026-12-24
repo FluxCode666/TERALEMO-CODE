@@ -81,4 +81,10 @@ const (
 
 	// ClaudeCodeVersion stores the extracted Claude Code version from User-Agent (e.g. "2.1.22")
 	ClaudeCodeVersion Key = "ctx_claude_code_version"
+
+	// ClaudeCodeStrictRejectReason 保存 Claude Code 严格校验的拒绝原因，空串表示通过
+	ClaudeCodeStrictRejectReason Key = "ctx_claude_code_strict_reject_reason"
+
+	// IsClaudeDesktopDirectRequest 标识请求由 Claude Desktop 主进程直接发出（连接测试、生成标题）
+	IsClaudeDesktopDirectRequest Key = "ctx_is_claude_desktop_direct_request"
 )

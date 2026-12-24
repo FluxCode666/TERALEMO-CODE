@@ -1152,9 +1152,14 @@ export default {
       claudeCode: {
         title: 'Claude Code 客户端限制',
         tooltip:
-          '启用后，此分组仅允许 Claude Code 官方客户端访问。非 Claude Code 请求将被拒绝或降级到指定分组。',
+          '启用后，此分组仅允许 Claude Code 和 Claude Desktop 官方客户端访问。其他客户端的请求将被拒绝或降级到指定分组。',
         enabled: '仅限 Claude Code',
         disabled: '允许所有客户端',
+        strict: '严格校验',
+        strictEnabled: '严格校验已开启',
+        strictDisabled: '仅普通校验',
+        strictHint:
+          '额外核对请求头、会话、设备标识、计费标识和系统提示词，拦截仿冒 Claude Code 的第三方客户端。要求 Claude Code 2.1.86 及以上版本。',
         fallbackGroup: '降级分组',
         fallbackHint: '非 Claude Code 请求将使用此分组，留空则直接拒绝',
         noFallback: '不降级（直接拒绝）'

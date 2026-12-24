@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 const gatewayStreamHeartbeatBytesKey = "gateway_stream_heartbeat_bytes"
@@ -52,6 +53,7 @@ func SetClaudeCodeClientContext(c *gin.Context, body []byte, parsedReq *service.
 	// Fast path：非 Claude CLI UA 直接判定 false，避免热路径二次 JSON 反序列化。
 	if !claudeCodeValidator.ValidateUserAgent(ua) {
 		ctx := service.SetClaudeCodeClient(c.Request.Context(), false)
+		ctx = service.WithClaudeDesktopDirectCheck(ctx, c.Request, body)
 		c.Request = c.Request.WithContext(ctx)
 		return
 	}
@@ -77,9 +79,33 @@ func SetClaudeCodeClientContext(c *gin.Context, body []byte, parsedReq *service.
 		if version := claudeCodeValidator.ExtractVersion(ua); version != "" {
 			ctx = service.SetClaudeCodeVersion(ctx, version)
 		}
+		ctx = service.WithClaudeCodeStrictCheck(ctx, c.Request, body)
 	}
 
 	c.Request = c.Request.WithContext(ctx)
+}
+
+// rejectClaudeCodeStrict 处理严格校验分组的拒绝：没有降级分组时直接返回 403，已写响应则返回 true。
+// 403 不会触发客户端重试；若留给账号选择阶段处理会变成 503，Claude Code 会反复重试。
+func (h *GatewayHandler) rejectClaudeCodeStrict(c *gin.Context, reqLog *zap.Logger, group *service.Group) bool {
+	if group == nil || !group.ClaudeCodeStrict || middleware2.HasForcePlatform(c) {
+		return false
+	}
+	ctx := c.Request.Context()
+	reason := service.ClaudeCodeClientRejectReason(ctx, group)
+	if reason == "" {
+		return false
+	}
+	fields := []zap.Field{zap.String("reason", reason), zap.String("client_user_agent", c.GetHeader("User-Agent"))}
+	if group.FallbackGroupID != nil {
+		reqLog.Info("gateway.claude_code_strict_fallback", fields...)
+		return false
+	}
+	reqLog.Warn("gateway.claude_code_strict_rejected", fields...)
+	service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+	h.errorResponseWithCode(c, http.StatusForbidden, "permission_error", "claude_code_only",
+		"This group is restricted to official Claude Code and Claude Desktop clients")
+	return true
 }
 
 func claudeCodeBodyMapFromParsedRequest(parsedReq *service.ParsedRequest) map[string]any {

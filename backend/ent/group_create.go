@@ -657,6 +657,20 @@ func (_c *GroupCreate) SetNillableClaudeCodeOnly(v *bool) *GroupCreate {
 	return _c
 }
 
+// SetClaudeCodeStrict sets the "claude_code_strict" field.
+func (_c *GroupCreate) SetClaudeCodeStrict(v bool) *GroupCreate {
+	_c.mutation.SetClaudeCodeStrict(v)
+	return _c
+}
+
+// SetNillableClaudeCodeStrict sets the "claude_code_strict" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableClaudeCodeStrict(v *bool) *GroupCreate {
+	if v != nil {
+		_c.SetClaudeCodeStrict(*v)
+	}
+	return _c
+}
+
 // SetFallbackGroupID sets the "fallback_group_id" field.
 func (_c *GroupCreate) SetFallbackGroupID(v int64) *GroupCreate {
 	_c.mutation.SetFallbackGroupID(v)
@@ -1213,6 +1227,10 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultClaudeCodeOnly
 		_c.mutation.SetClaudeCodeOnly(v)
 	}
+	if _, ok := _c.mutation.ClaudeCodeStrict(); !ok {
+		v := group.DefaultClaudeCodeStrict
+		_c.mutation.SetClaudeCodeStrict(v)
+	}
 	if _, ok := _c.mutation.ModelRoutingEnabled(); !ok {
 		v := group.DefaultModelRoutingEnabled
 		_c.mutation.SetModelRoutingEnabled(v)
@@ -1436,6 +1454,9 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.ClaudeCodeOnly(); !ok {
 		return &ValidationError{Name: "claude_code_only", err: errors.New(`ent: missing required field "Group.claude_code_only"`)}
+	}
+	if _, ok := _c.mutation.ClaudeCodeStrict(); !ok {
+		return &ValidationError{Name: "claude_code_strict", err: errors.New(`ent: missing required field "Group.claude_code_strict"`)}
 	}
 	if _, ok := _c.mutation.ModelRoutingEnabled(); !ok {
 		return &ValidationError{Name: "model_routing_enabled", err: errors.New(`ent: missing required field "Group.model_routing_enabled"`)}
@@ -1729,6 +1750,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ClaudeCodeOnly(); ok {
 		_spec.SetField(group.FieldClaudeCodeOnly, field.TypeBool, value)
 		_node.ClaudeCodeOnly = value
+	}
+	if value, ok := _c.mutation.ClaudeCodeStrict(); ok {
+		_spec.SetField(group.FieldClaudeCodeStrict, field.TypeBool, value)
+		_node.ClaudeCodeStrict = value
 	}
 	if value, ok := _c.mutation.FallbackGroupID(); ok {
 		_spec.SetField(group.FieldFallbackGroupID, field.TypeInt64, value)
@@ -2809,6 +2834,18 @@ func (u *GroupUpsert) SetClaudeCodeOnly(v bool) *GroupUpsert {
 // UpdateClaudeCodeOnly sets the "claude_code_only" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateClaudeCodeOnly() *GroupUpsert {
 	u.SetExcluded(group.FieldClaudeCodeOnly)
+	return u
+}
+
+// SetClaudeCodeStrict sets the "claude_code_strict" field.
+func (u *GroupUpsert) SetClaudeCodeStrict(v bool) *GroupUpsert {
+	u.Set(group.FieldClaudeCodeStrict, v)
+	return u
+}
+
+// UpdateClaudeCodeStrict sets the "claude_code_strict" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateClaudeCodeStrict() *GroupUpsert {
+	u.SetExcluded(group.FieldClaudeCodeStrict)
 	return u
 }
 
@@ -4144,6 +4181,20 @@ func (u *GroupUpsertOne) SetClaudeCodeOnly(v bool) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateClaudeCodeOnly() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateClaudeCodeOnly()
+	})
+}
+
+// SetClaudeCodeStrict sets the "claude_code_strict" field.
+func (u *GroupUpsertOne) SetClaudeCodeStrict(v bool) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetClaudeCodeStrict(v)
+	})
+}
+
+// UpdateClaudeCodeStrict sets the "claude_code_strict" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateClaudeCodeStrict() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateClaudeCodeStrict()
 	})
 }
 
@@ -5702,6 +5753,20 @@ func (u *GroupUpsertBulk) SetClaudeCodeOnly(v bool) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateClaudeCodeOnly() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateClaudeCodeOnly()
+	})
+}
+
+// SetClaudeCodeStrict sets the "claude_code_strict" field.
+func (u *GroupUpsertBulk) SetClaudeCodeStrict(v bool) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetClaudeCodeStrict(v)
+	})
+}
+
+// UpdateClaudeCodeStrict sets the "claude_code_strict" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateClaudeCodeStrict() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateClaudeCodeStrict()
 	})
 }
 

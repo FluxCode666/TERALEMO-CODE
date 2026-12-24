@@ -220,6 +220,9 @@ func (Group) Fields() []ent.Field {
 		field.Bool("claude_code_only").
 			Default(false).
 			Comment("是否仅允许 Claude Code 客户端"),
+		field.Bool("claude_code_strict").
+			Default(false).
+			Comment("仅允许 Claude Code 客户端时，是否启用严格校验"),
 		field.Int64("fallback_group_id").
 			Optional().
 			Nillable().

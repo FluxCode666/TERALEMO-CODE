@@ -275,6 +275,11 @@ func ClaudeCodeOnly(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldClaudeCodeOnly, v))
 }
 
+// ClaudeCodeStrict applies equality check predicate on the "claude_code_strict" field. It's identical to ClaudeCodeStrictEQ.
+func ClaudeCodeStrict(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldClaudeCodeStrict, v))
+}
+
 // FallbackGroupID applies equality check predicate on the "fallback_group_id" field. It's identical to FallbackGroupIDEQ.
 func FallbackGroupID(v int64) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldFallbackGroupID, v))
@@ -2328,6 +2333,16 @@ func ClaudeCodeOnlyEQ(v bool) predicate.Group {
 // ClaudeCodeOnlyNEQ applies the NEQ predicate on the "claude_code_only" field.
 func ClaudeCodeOnlyNEQ(v bool) predicate.Group {
 	return predicate.Group(sql.FieldNEQ(FieldClaudeCodeOnly, v))
+}
+
+// ClaudeCodeStrictEQ applies the EQ predicate on the "claude_code_strict" field.
+func ClaudeCodeStrictEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldClaudeCodeStrict, v))
+}
+
+// ClaudeCodeStrictNEQ applies the NEQ predicate on the "claude_code_strict" field.
+func ClaudeCodeStrictNEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldClaudeCodeStrict, v))
 }
 
 // FallbackGroupIDEQ applies the EQ predicate on the "fallback_group_id" field.

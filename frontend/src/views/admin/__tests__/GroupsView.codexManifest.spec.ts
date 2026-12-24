@@ -80,6 +80,7 @@ const sourceGroup = {
   long_context_pricing_enabled: true,
   force_openai_fast: false,
   free_openai_fast: false,
+  claude_code_strict: false,
   model_pricing: [],
   profit_control_enabled: false,
   profit_min_margin: 0,

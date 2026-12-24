@@ -110,6 +110,7 @@ const sourceGroup: AdminGroup = {
   peak_end: '',
   peak_rate_multiplier: 1,
   claude_code_only: false,
+  claude_code_strict: false,
   fallback_group_id: null,
   fallback_group_id_on_invalid_request: null,
   allow_messages_dispatch: false,
@@ -217,6 +218,38 @@ describe('GroupsView duplicate action', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+  })
+
+  it('shows the strict switch only for Claude Code groups and saves it', async () => {
+    const group = { ...sourceGroup, platform: 'anthropic' as const, claude_code_only: true }
+    listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })
+    updateGroup.mockResolvedValue(group)
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'common.edit')!.trigger('click')
+    await flushPromises()
+
+    const strict = wrapper.get('[data-testid="edit-claude-code-strict"]')
+    expect(strict.attributes('aria-checked')).toBe('false')
+    await strict.trigger('click')
+    await wrapper.get('#edit-group-form').trigger('submit')
+    await flushPromises()
+
+    expect(updateGroup).toHaveBeenCalledWith(
+      group.id,
+      expect.objectContaining({ claude_code_only: true, claude_code_strict: true })
+    )
+  })
+
+  it('hides the strict switch when all clients are allowed', async () => {
+    const group = { ...sourceGroup, platform: 'anthropic' as const }
+    listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'common.edit')!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="edit-claude-code-strict"]').exists()).toBe(false)
   })
 
   it('requires every per-second fallback tier before saving a video group', async () => {

@@ -1424,6 +1424,29 @@
               }}
             </span>
           </div>
+          <!-- 严格校验（仅当启用 claude_code_only 时显示） -->
+          <div v-if="createForm.claude_code_only" class="mt-3">
+            <label class="input-label">{{
+              t("admin.groups.claudeCode.strict")
+            }}</label>
+            <div class="flex items-center gap-3">
+              <Toggle
+                v-model="createForm.claude_code_strict"
+                :aria-label="t('admin.groups.claudeCode.strict')"
+                data-testid="create-claude-code-strict"
+              />
+              <span class="text-sm text-gray-500 dark:text-gray-400">
+                {{
+                  createForm.claude_code_strict
+                    ? t("admin.groups.claudeCode.strictEnabled")
+                    : t("admin.groups.claudeCode.strictDisabled")
+                }}
+              </span>
+            </div>
+            <p class="input-hint">
+              {{ t("admin.groups.claudeCode.strictHint") }}
+            </p>
+          </div>
           <!-- 降级分组选择（仅当启用 claude_code_only 时显示） -->
           <div v-if="createForm.claude_code_only" class="mt-3">
             <label class="input-label">{{
@@ -3063,6 +3086,29 @@
                   : t("admin.groups.claudeCode.disabled")
               }}
             </span>
+          </div>
+          <!-- 严格校验（仅当启用 claude_code_only 时显示） -->
+          <div v-if="editForm.claude_code_only" class="mt-3">
+            <label class="input-label">{{
+              t("admin.groups.claudeCode.strict")
+            }}</label>
+            <div class="flex items-center gap-3">
+              <Toggle
+                v-model="editForm.claude_code_strict"
+                :aria-label="t('admin.groups.claudeCode.strict')"
+                data-testid="edit-claude-code-strict"
+              />
+              <span class="text-sm text-gray-500 dark:text-gray-400">
+                {{
+                  editForm.claude_code_strict
+                    ? t("admin.groups.claudeCode.strictEnabled")
+                    : t("admin.groups.claudeCode.strictDisabled")
+                }}
+              </span>
+            </div>
+            <p class="input-hint">
+              {{ t("admin.groups.claudeCode.strictHint") }}
+            </p>
           </div>
           <!-- 降级分组选择（仅当启用 claude_code_only 时显示） -->
           <div v-if="editForm.claude_code_only" class="mt-3">
@@ -4994,6 +5040,7 @@ const createForm = reactive({
   profit_safety_buffer_percent: 0,
   // Claude Code 客户端限制（仅 anthropic 平台使用）
   claude_code_only: false,
+  claude_code_strict: false,
   fallback_group_id: null as number | null,
   fallback_group_id_on_invalid_request: null as number | null,
   // OpenAI Messages 调度配置（仅 openai 平台使用）
@@ -5364,6 +5411,7 @@ const editForm = reactive({
   profit_safety_buffer_percent: 0,
   // Claude Code 客户端限制（仅 anthropic 平台使用）
   claude_code_only: false,
+  claude_code_strict: false,
   fallback_group_id: null as number | null,
   fallback_group_id_on_invalid_request: null as number | null,
   // OpenAI Messages 调度配置（仅 openai 平台使用）
@@ -5835,6 +5883,7 @@ const closeCreateModal = () => {
   createForm.profit_min_margin_percent = 0;
   createForm.profit_safety_buffer_percent = 0;
   createForm.claude_code_only = false;
+  createForm.claude_code_strict = false;
   createForm.fallback_group_id = null;
   createForm.fallback_group_id_on_invalid_request = null;
   resetMessagesDispatchFormState(createForm);
@@ -6152,6 +6201,7 @@ const handleEdit = async (group: AdminGroup) => {
     group.profit_safety_buffer ?? 0,
   );
   editForm.claude_code_only = group.claude_code_only || false;
+  editForm.claude_code_strict = group.claude_code_strict || false;
   editForm.fallback_group_id = group.fallback_group_id;
   editForm.fallback_group_id_on_invalid_request =
     group.fallback_group_id_on_invalid_request;

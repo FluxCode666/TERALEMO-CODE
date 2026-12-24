@@ -1154,9 +1154,14 @@ export default {
       },
       claudeCode: {
         title: 'Claude Code Client Restriction',
-        tooltip: 'When enabled, this group only allows official Claude Code clients. Non-Claude Code requests will be rejected or fallback to the specified group.',
+        tooltip: 'When enabled, this group only allows the official Claude Code and Claude Desktop clients. Requests from other clients will be rejected or fall back to the specified group.',
         enabled: 'Claude Code Only',
         disabled: 'Allow All Clients',
+        strict: 'Strict Verification',
+        strictEnabled: 'Strict verification on',
+        strictDisabled: 'Standard verification only',
+        strictHint:
+          'Also checks request headers, session, device ID, billing marker and system prompt to block third-party clients that imitate Claude Code. Requires Claude Code 2.1.86 or later.',
         fallbackGroup: 'Fallback Group',
         fallbackHint: 'Non-Claude Code requests will use this group. Leave empty to reject directly.',
         noFallback: 'No Fallback (Reject)'
