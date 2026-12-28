@@ -160,9 +160,10 @@ type SettingService struct {
 	channelMonitorRuntimeListenersMu sync.Mutex
 	channelMonitorRuntimeListeners   []func()
 
-	virtualPoolAccountReader VirtualPoolAccountBindingReader
-	virtualPoolListenersMu   sync.Mutex
-	virtualPoolListeners     []func([]VirtualPoolRegistration)
+	virtualPoolAccountReader  VirtualPoolAccountBindingReader
+	virtualPoolTokenEncryptor SecretEncryptor
+	virtualPoolListenersMu    sync.Mutex
+	virtualPoolListeners      []func([]VirtualPoolRegistration)
 }
 
 // DefaultPlatformQuotaSetting 单 platform 三档限额（nil = 沿用上层；0 = 显式禁用；>0 = 上限）

@@ -99,6 +99,18 @@ func TestVirtualPoolAdminRoutes_RequireAdminAuth(t *testing.T) {
 	require.Equal(t, http.StatusOK, putRec.Code)
 	require.Contains(t, putRec.Body.String(), `"id":"pool-1"`)
 
+	// Connection test is admin-only as well.
+	for role, want := range map[string]int{"user": http.StatusForbidden, "admin": http.StatusOK} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/settings/virtual-pools/pool-1/test", nil)
+		req.Header.Set("X-Test-Role", role)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, want, rec.Code)
+		if role == "admin" {
+			require.Contains(t, rec.Body.String(), `"code":"missing_token"`)
+		}
+	}
+
 	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/settings/virtual-pools", nil)
 	getReq.Header.Set("X-Test-Role", "admin")
 	getRec := httptest.NewRecorder()

@@ -231,7 +231,8 @@ gateway:
     # 默认号池地址（管理员在系统配置页未单独填写池 base_url 时回落到此地址）。
     base_url: "http://127.0.0.1:8788"
     # 仅使用号池写入令牌；建议通过 GATEWAY_VIRTUAL_POOL_WRITE_TOKEN 注入。
-    # 配置写入令牌后，即使 enabled 为 false，也可在管理员系统配置页热启用并立即生效。
+    # 可留空：在管理员「系统设置 → 虚拟号池」为每个号池单独填写写入令牌，保存即时生效，无需重启
+    # （需已配置固定的 TOTP_ENCRYPTION_KEY，用于加密保存）。此处的令牌仅作为未单独填写时的默认值。
     write_token: ""
     # 每个发送实例使用独立稳定的随机密钥，勿复用写入令牌。
     # 通过 GATEWAY_VIRTUAL_POOL_SESSION_KEY_SECRET 注入可跨 sub2api 重启保持粘性；留空则使用进程级随机密钥。

@@ -101,6 +101,16 @@ func (h *SettingHandler) UpdateVirtualPools(c *gin.Context) {
 	response.Success(c, saved)
 }
 
+// CheckVirtualPool 测试已保存的号池：地址、写入令牌、池 ID 与账号绑定。不产生用量事件。
+func (h *SettingHandler) CheckVirtualPool(c *gin.Context) {
+	result, err := h.settingService.CheckVirtualPool(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
 // NewSettingHandler 创建系统设置处理器
 func NewSettingHandler(settingService *service.SettingService, emailService *service.EmailService, turnstileService *service.TurnstileService, opsService *service.OpsService, paymentConfigService *service.PaymentConfigService, paymentService *service.PaymentService, userAttributeService *service.UserAttributeService) *SettingHandler {
 	return &SettingHandler{
