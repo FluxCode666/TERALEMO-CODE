@@ -400,6 +400,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 
 		// 发送请求
 		resp, err = s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
+		observeVirtualPoolResponse(ctx, account, resp)
 		if err != nil {
 			if resp != nil && resp.Body != nil {
 				_ = resp.Body.Close()
@@ -468,6 +469,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 								// 重试请求被上游接受后同步 ParsedRequest，保证 usage/日志看到真实请求体。
 								lastWireBody = retryWireBody
 								if err := replaceBody(retryWireBody); err != nil {
+									observeVirtualPoolResponse(ctx, account, retryResp)
 									_ = retryResp.Body.Close()
 									return nil, err
 								}
@@ -511,6 +513,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 												// 二阶段工具块降级成功时也必须更新当前 body。
 												lastWireBody = retryWireBody2
 												if err := replaceBody(retryWireBody2); err != nil {
+													observeVirtualPoolResponse(ctx, account, retryResp2)
 													_ = retryResp2.Body.Close()
 													return nil, err
 												}
@@ -594,6 +597,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 									// budget 修正请求成功后，ParsedRequest 也要描述被接受的修正版。
 									lastWireBody = budgetWireBody
 									if err := replaceBody(budgetWireBody); err != nil {
+										observeVirtualPoolResponse(ctx, account, budgetRetryResp)
 										_ = budgetRetryResp.Body.Close()
 										return nil, err
 									}
@@ -673,6 +677,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		}
 		break
 	}
+	observeVirtualPoolResponse(ctx, account, resp)
 	if resp == nil || resp.Body == nil {
 		return nil, errors.New("upstream request failed: empty response")
 	}
@@ -821,6 +826,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		writerSizeBeforeStream := c.Writer.Size()
 		streamResult, err := s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, reqModel, shouldMimicClaudeCode)
 		if err != nil {
+			if streamResult != nil {
+				observeVirtualPoolStreamInterruption(ctx, streamResult.usage)
+			}
 			var sseErr *sseStreamErrorEventError
 			if errors.As(err, &sseErr) {
 				return nil, s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, reqModel, c.Writer.Size() != writerSizeBeforeStream)

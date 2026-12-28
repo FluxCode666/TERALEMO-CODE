@@ -917,6 +917,13 @@ export default {
         fileReadFailed: '读取所选文件失败',
         noResponseBody: '服务器未返回响应体'
       },
+      virtualPool: {
+        label: '虚拟号池绑定（Claude 一期）',
+        desc: '选择已启用的接收服务后，该账号的 Claude 请求记录才会发送至该服务；不选择则不发送。仅管理员可见。',
+        unbound: '不绑定（不上报）',
+        legacy: '{id}（已停用或已删除）',
+        loadError: '加载号池列表失败，可稍后重试。',
+      },
       anthropic: {
         apiKeyPassthrough: '自动透传（仅替换认证）',
         apiKeyPassthroughDesc:

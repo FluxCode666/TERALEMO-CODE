@@ -65,6 +65,42 @@ type SettingHandler struct {
 	userService              *service.UserService
 }
 
+func (h *SettingHandler) GetVirtualPools(c *gin.Context) {
+	enabledOnly := strings.EqualFold(strings.TrimSpace(c.Query("enabled_only")), "true") || strings.TrimSpace(c.Query("enabled_only")) == "1"
+	var (
+		pools []service.VirtualPoolRegistration
+		err   error
+	)
+	if enabledOnly {
+		pools, err = h.settingService.GetEnabledVirtualPoolRegistrations(c.Request.Context())
+	} else {
+		pools, err = h.settingService.GetVirtualPoolRegistrations(c.Request.Context())
+	}
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, pools)
+}
+
+func (h *SettingHandler) UpdateVirtualPools(c *gin.Context) {
+	var pools []service.VirtualPoolRegistration
+	if err := c.ShouldBindJSON(&pools); err != nil {
+		response.BadRequest(c, "Invalid request body")
+		return
+	}
+	if pools == nil {
+		response.BadRequest(c, "Invalid request body: expected JSON array")
+		return
+	}
+	saved, err := h.settingService.SaveVirtualPoolRegistrations(c.Request.Context(), pools)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, saved)
+}
+
 // NewSettingHandler 创建系统设置处理器
 func NewSettingHandler(settingService *service.SettingService, emailService *service.EmailService, turnstileService *service.TurnstileService, opsService *service.OpsService, paymentConfigService *service.PaymentConfigService, paymentService *service.PaymentService, userAttributeService *service.UserAttributeService) *SettingHandler {
 	return &SettingHandler{

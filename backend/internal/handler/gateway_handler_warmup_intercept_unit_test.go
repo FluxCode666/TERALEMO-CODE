@@ -158,9 +158,20 @@ func (f *fakeConcurrencyCache) CleanupStaleProcessSlots(context.Context, string)
 
 func newTestGatewayHandler(t *testing.T, group *service.Group, accounts []*service.Account) (*GatewayHandler, func()) {
 	t.Helper()
+	return newTestGatewayHandlerWithUpstream(t, group, accounts, nil)
+}
+
+func newTestGatewayHandlerWithUpstream(t *testing.T, group *service.Group, accounts []*service.Account, upstream service.HTTPUpstream) (*GatewayHandler, func()) {
+	t.Helper()
 
 	schedulerCache := &fakeSchedulerCache{accounts: accounts}
 	schedulerSnapshot := service.NewSchedulerSnapshotService(schedulerCache, nil, nil, nil, nil)
+	var gatewayConfig *config.Config
+	var rateLimitService *service.RateLimitService
+	if upstream != nil {
+		gatewayConfig = &config.Config{}
+		rateLimitService = service.NewRateLimitService(&virtualPoolFixtureAccountRepo{}, nil, gatewayConfig, nil, nil)
+	}
 
 	gwSvc := service.NewGatewayService(
 		nil, // accountRepo (not used: scheduler snapshot hit)
@@ -171,14 +182,14 @@ func newTestGatewayHandler(t *testing.T, group *service.Group, accounts []*servi
 		nil, // userSubRepo
 		nil, // userGroupRateRepo
 		nil, // cache (disable sticky)
-		nil, // cfg
+		gatewayConfig,
 		schedulerSnapshot,
 		nil, // concurrencyService (disable load-aware; tryAcquire always acquired)
 		nil, // billingService
-		nil, // rateLimitService
+		rateLimitService,
 		nil, // billingCacheService
 		nil, // identityService
-		nil, // httpUpstream
+		upstream,
 		nil, // deferredService
 		nil, // claudeTokenProvider
 		nil, // sessionLimitCache

@@ -984,8 +984,16 @@ const (
 	ImageConcurrencyOverflowModeWait   = "wait"
 )
 
+type VirtualPoolConfig struct {
+	Enabled          bool   `mapstructure:"enabled"`
+	BaseURL          string `mapstructure:"base_url"`
+	WriteToken       string `mapstructure:"write_token"`
+	SessionKeySecret string `mapstructure:"session_key_secret"`
+}
+
 // GatewayConfig API网关相关配置
 type GatewayConfig struct {
+	VirtualPool VirtualPoolConfig `mapstructure:"virtual_pool"`
 	// MinOutputTokens is the minimum max_output_tokens used when
 	// converting Chat Completions or Anthropic requests to Responses.
 	MinOutputTokens int `mapstructure:"min_output_tokens"`
@@ -2061,6 +2069,10 @@ func configureConfigSource(setConfigFile, addConfigPath func(string)) {
 }
 
 func setDefaults() {
+	viper.SetDefault("gateway.virtual_pool.enabled", false)
+	viper.SetDefault("gateway.virtual_pool.base_url", "")
+	viper.SetDefault("gateway.virtual_pool.write_token", "")
+	viper.SetDefault("gateway.virtual_pool.session_key_secret", "")
 	viper.SetDefault("run_mode", RunModeStandard)
 	viper.SetDefault("gateway.min_output_tokens", 128)
 	viper.SetDefault("simple_mode.auto_create_default_groups", true)

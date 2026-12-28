@@ -809,6 +809,13 @@ export default {
         fileReadFailed: 'Failed to read the selected file',
         noResponseBody: 'No response body from server'
       },
+      virtualPool: {
+        label: 'Virtual pool binding (Claude phase-1)',
+        desc: 'Claude request records are sent to the selected enabled service; leaving it unselected sends nothing. Admin-only.',
+        unbound: 'Unbound (no reporting)',
+        legacy: '{id} (disabled or deleted)',
+        loadError: 'Failed to load the pool list; retry later.',
+      },
       anthropic: {
         apiKeyPassthrough: 'Auto passthrough (auth only)',
         apiKeyPassthroughDesc:

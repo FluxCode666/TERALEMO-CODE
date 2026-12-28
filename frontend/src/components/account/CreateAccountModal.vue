@@ -427,6 +427,10 @@
 
         </div>
 
+        <div class="mt-3">
+          <VirtualPoolSelect v-model="virtualPoolId" />
+        </div>
+
         <div
           v-if="accountCategory === 'service_account'"
           class="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800 dark:border-sky-800/40 dark:bg-sky-900/20 dark:text-sky-200"
@@ -4154,6 +4158,10 @@
 </template>
 
 <script setup lang="ts">
+import VirtualPoolSelect from '@/components/account/VirtualPoolSelect.vue'
+import { applyVirtualPoolBinding } from '@/components/account/virtualPoolBinding'
+
+const virtualPoolId = ref('')
 import ImageProtocolField from './ImageProtocolField.vue'
 import VideoProtocolField from './VideoProtocolField.vue'
 import VideoPrivacyField from './VideoPrivacyField.vue'
@@ -5640,6 +5648,9 @@ const ensureAntigravityMixedChannelConfirmed = async (onConfirm: () => Promise<v
 
 const submitCreateAccount = async (payload: CreateAccountRequest) => {
   submitting.value = true
+  if (payload.platform === 'anthropic') {
+    payload.extra = applyVirtualPoolBinding(payload.extra, virtualPoolId.value)
+  }
   try {
     const account = await adminAPI.accounts.create(withAntigravityConfirmFlag(payload))
     const modelMapping = payload.credentials.model_mapping
@@ -5696,6 +5707,7 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
 const resetForm = () => {
   step.value = 1
   form.name = ''
+  virtualPoolId.value = ''
   form.notes = ''
   form.platform = 'anthropic'
   form.type = 'oauth'

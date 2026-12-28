@@ -8950,8 +8950,13 @@
           <BackupSettings />
         </div>
 
+        <!-- Tab: Virtual Pools (Claude phase-1, admin only) -->
+        <div v-show="activeTab === 'virtualPools'">
+          <VirtualPoolsPanel />
+        </div>
+
         <!-- Save Button -->
-        <div v-show="activeTab !== 'backup' && activeTab !== 'notify'" class="flex justify-end">
+        <div v-show="activeTab !== 'backup' && activeTab !== 'notify' && activeTab !== 'virtualPools'" class="flex justify-end">
           <button
             type="submit"
             :disabled="saving || loadFailed"
@@ -9045,6 +9050,7 @@ import {
   normalizeDefaultSubscriptionSettings,
   resolveWeChatConnectModeCapabilities,
 } from "@/api/admin/settings";
+import VirtualPoolsPanel from "@/components/admin/settings/VirtualPoolsPanel.vue";
 import type {
   AuthSourceDefaultsState,
   AuthSourceType,
@@ -9154,7 +9160,8 @@ type SettingsTab =
   | "payment"
   | "notify"
   | "email"
-  | "backup";
+  | "backup"
+  | "virtualPools";
 const activeTab = ref<SettingsTab>("general");
 const settingsTabs = [
   { key: "general" as SettingsTab, icon: "home" as const },
@@ -9167,6 +9174,7 @@ const settingsTabs = [
   { key: "notify" as SettingsTab, icon: "bell" as const },
   { key: "email" as SettingsTab, icon: "mail" as const },
   { key: "backup" as SettingsTab, icon: "database" as const },
+  { key: "virtualPools" as SettingsTab, icon: "server" as const },
 ];
 
 const settingsTabKeyboardActions = {

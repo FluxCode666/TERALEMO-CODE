@@ -110,6 +110,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		}
 
 		resp, err = s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
+		observeVirtualPoolResponse(ctx, account, resp)
 		if err != nil {
 			if resp != nil && resp.Body != nil {
 				_ = resp.Body.Close()
@@ -256,6 +257,9 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 	if input.RequestStream {
 		streamResult, err := s.handleStreamingResponseAnthropicAPIKeyPassthrough(ctx, resp, c, account, input.StartTime, input.RequestModel)
 		if err != nil {
+			if streamResult != nil {
+				observeVirtualPoolStreamInterruption(ctx, streamResult.usage)
+			}
 			// 流中断时保留已观测到的 usage 与错误一起返回，避免上游已计量的请求
 			// 完全漏记漏计费（issue #5148）。
 			if partial := partialStreamUsageResult(c, resp, streamResult, input.OriginalModel, input.RequestModel, input.StartTime, err); partial != nil {
@@ -411,6 +415,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 	}
 
 	usage := &ClaudeUsage{}
+	poolAttempt := virtualPoolAttemptFromContext(ctx)
 	var firstTokenMs *int
 	clientDisconnected := false
 	sawTerminalEvent := false
@@ -544,10 +549,19 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 					firstTokenMs = &ms
 				}
 				parseSSEUsagePassthrough(data, usage)
+				if poolAttempt != nil && gjson.Get(trimmed, "type").String() == "error" {
+					poolAttempt.interrupted = true
+				}
 			} else {
 				trimmed := strings.TrimSpace(line)
-				if strings.HasPrefix(trimmed, "event:") && anthropicStreamEventIsTerminal(strings.TrimSpace(strings.TrimPrefix(trimmed, "event:")), "") {
-					sawTerminalEvent = true
+				if event, ok := strings.CutPrefix(trimmed, "event:"); ok {
+					event = strings.TrimSpace(event)
+					if anthropicStreamEventIsTerminal(event, "") {
+						sawTerminalEvent = true
+					}
+					if poolAttempt != nil && event == "error" {
+						poolAttempt.interrupted = true
+					}
 				}
 			}
 

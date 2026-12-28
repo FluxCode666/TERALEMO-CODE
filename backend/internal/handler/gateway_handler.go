@@ -50,6 +50,7 @@ type GatewayHandler struct {
 	usageService              *service.UsageService
 	apiKeyService             *service.APIKeyService
 	usageRecordWorkerPool     *service.UsageRecordWorkerPool
+	virtualPoolReporter       *service.VirtualPoolReporter
 	errorPassthroughService   *service.ErrorPassthroughService
 	contentModerationService  *service.ContentModerationService
 	securityAuditCoordinator  *securityaudit.Coordinator
@@ -124,6 +125,10 @@ func NewGatewayHandler(
 // Messages handles Claude API compatible messages endpoint
 // POST /v1/messages
 func (h *GatewayHandler) Messages(c *gin.Context) {
+	var startedAt time.Time
+	if h.virtualPoolReporter != nil && c.FullPath() == "/v1/messages" {
+		startedAt = time.Now()
+	}
 	// 从context获取apiKey和user（ApiKeyAuth中间件已设置）
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
@@ -645,6 +650,26 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 
 	currentAPIKey := apiKey
 	currentSubscription := subscription
+	var finalPoolAttempt *service.VirtualPoolAttempt
+	var finalPoolResult *service.ForwardResult
+	var finalPoolError error
+	if !startedAt.IsZero() {
+		clientRequestID, _ := c.Request.Context().Value(ctxkey.ClientRequestID).(string)
+		localRequestID, _ := c.Request.Context().Value(ctxkey.RequestID).(string)
+		sessionSignal := service.ClaudeCodeSessionIDFromHeader(c)
+		if sessionSignal == "" {
+			if metadata := service.ParseMetadataUserID(parsedReq.MetadataUserID); metadata != nil {
+				sessionSignal = metadata.SessionID
+			}
+		}
+		defer func() {
+			statusCode := 0
+			if c.Writer.Written() {
+				statusCode = c.Writer.Status()
+			}
+			h.virtualPoolReporter.Enqueue(finalPoolAttempt, clientRequestID, localRequestID, sessionSignal, reqModel, apiKey.ID, startedAt, statusCode, finalPoolResult, finalPoolError)
+		}()
+	}
 	var fallbackGroupID *int64
 	if apiKey.Group != nil {
 		fallbackGroupID = apiKey.Group.FallbackGroupIDOnInvalidRequest
@@ -925,6 +950,10 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			c.Set("parsed_request", attemptParsedReq)
 			var result *service.ForwardResult
 			requestCtx := c.Request.Context()
+			if !startedAt.IsZero() {
+				finalPoolAttempt = h.virtualPoolReporter.Begin(account, reqStream)
+				requestCtx = service.WithVirtualPoolAttempt(requestCtx, finalPoolAttempt)
+			}
 			if fs.SwitchCount > 0 {
 				requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 			}
@@ -937,6 +966,12 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				result, err = h.antigravityGatewayService.Forward(requestCtx, c, account, attemptBody, hasBoundSession)
 			} else {
 				result, err = h.gatewayService.Forward(requestCtx, c, account, attemptParsedReq)
+			}
+			if finalPoolAttempt != nil {
+				finalPoolResult, finalPoolError = nil, err
+				if result != nil {
+					finalPoolResult = &service.ForwardResult{Usage: result.Usage, ClientDisconnect: result.ClientDisconnect}
+				}
 			}
 
 			// 兜底释放串行锁（正常情况已通过回调提前释放）
