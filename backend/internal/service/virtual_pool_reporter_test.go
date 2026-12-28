@@ -55,7 +55,9 @@ func TestVirtualPoolReporterRetryReusesFinalEvent(t *testing.T) {
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(first, &payload))
 	require.Len(t, payload, 12)
-	_, err := uuid.Parse(payload["event_id"].(string))
+	eventID, ok := payload["event_id"].(string)
+	require.True(t, ok)
+	_, err := uuid.Parse(eventID)
 	require.NoError(t, err)
 	require.Equal(t, "test-pool", payload["pool_id"])
 	require.Equal(t, "client-test", payload["sub2api_client_request_id"])
