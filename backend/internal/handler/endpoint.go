@@ -408,7 +408,9 @@ func responsesSubpathSuffix(rawPath string) string {
 
 // InboundEndpointMiddleware normalizes the request path and stores the
 // canonical inbound endpoint in gin.Context so that every handler in
-// the chain can read it via GetInboundEndpoint.
+// the chain can read it via GetInboundEndpoint. It also captures the
+// client fingerprint headers for usage logging, before any later step can
+// rewrite them.
 //
 // Apply this middleware to all gateway route groups.
 func InboundEndpointMiddleware() gin.HandlerFunc {
@@ -421,6 +423,10 @@ func InboundEndpointMiddleware() gin.HandlerFunc {
 			path = c.FullPath()
 		}
 		c.Set(ctxKeyInboundEndpoint, NormalizeInboundEndpoint(path))
+		if c.Request != nil {
+			fp := service.ClientFingerprintFromHeaders(c.Request.Header)
+			c.Request = c.Request.WithContext(service.WithClientFingerprint(c.Request.Context(), fp))
+		}
 		c.Next()
 	}
 }

@@ -490,6 +490,30 @@ export default {
     exportExcelFailed: 'Failed to export usage data',
     imageUnit: ' images',
     userAgent: 'User-Agent',
+    clientFingerprint: {
+      column: 'Client Fingerprint'
+    },
+    clientStats: {
+      subtitle: 'Downstream client UA, fingerprint and device usage under the current filters and time range',
+      groupCount: '{count} groups',
+      groupBy: {
+        ua: 'By User-Agent',
+        fingerprint: 'By full fingerprint',
+        device: 'By device ID'
+      },
+      columns: {
+        userAgent: 'User-Agent',
+        fingerprint: 'Client fingerprint',
+        device: 'Device ID',
+        requests: 'Requests',
+        users: 'Users',
+        apiKeys: 'Keys',
+        lastSeen: 'Last seen'
+      },
+      unknownUA: '(unknown UA)',
+      unknownDevice: '(unknown device)',
+      noFingerprint: 'No fingerprint headers'
+    },
     ipGeo: {
       fetch: 'Fetch region',
       fetching: 'Fetching...',
@@ -505,7 +529,7 @@ export default {
       detailAccuracy: 'Accuracy',
       detailCoordinates: 'Coordinates',
     },
-    tabs: { usage: 'Usage', errors: 'Error Requests', ranking: 'User Ranking' },
+    tabs: { usage: 'Usage', errors: 'Error Requests', ranking: 'User Ranking', clients: 'Client Stats' },
     errors: {
       time: 'Time', model: 'Model', endpoint: 'Endpoint', status: 'Status',
       category: 'Category', platform: 'Platform', message: 'Message',

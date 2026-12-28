@@ -257,7 +257,7 @@ func usageRecordContext(parent context.Context, base context.Context) context.Co
 	if requestID, _ := parent.Value(ctxkey.RequestID).(string); strings.TrimSpace(requestID) != "" {
 		base = context.WithValue(base, ctxkey.RequestID, strings.TrimSpace(requestID))
 	}
-	return base
+	return service.WithClientFingerprint(base, service.ClientFingerprintFromContext(parent))
 }
 
 // wrapUsageRecordTaskContext 包装计费任务：复制请求级 context 值，并接管请求的在途余额预留引用。
@@ -1205,6 +1205,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		logRequestBodyParseFailure(reqLog, body, nil)
 		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 		return
+	}
+	if rawUserID := gjson.GetBytes(body, "metadata.user_id").String(); rawUserID != "" {
+		c.Request = c.Request.WithContext(service.WithClientDeviceID(c.Request.Context(), rawUserID))
 	}
 
 	modelResult := gjson.GetBytes(body, "model")
@@ -4561,6 +4564,10 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 	// 提前拍成标量，避免在下方 goroutine 内访问 gin.Context。
 	sessionID := service.ExtractClientSessionID(c)
 	nativeCompactionV2 := service.IsOpenAINativeCompactionV2(c)
+	var clientFingerprint *service.ClientFingerprint
+	if c.Request != nil {
+		clientFingerprint = service.ClientFingerprintFromContext(c.Request.Context())
+	}
 	apiKeyPrefix := ""
 	if apiKey != nil {
 		apiKeyPrefix = keyPrefix(apiKey.DisplayHint(), 7)
@@ -4614,7 +4621,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 			})
 		}
 		if forwardErrored && gwSvc != nil {
-			gwSvc.RecordCyberPolicyUsageLog(ctx, service.CyberPolicyUsageInput{
+			gwSvc.RecordCyberPolicyUsageLog(service.WithClientFingerprint(ctx, clientFingerprint), service.CyberPolicyUsageInput{
 				APIKey:             apiKey,
 				Account:            account,
 				Subscription:       subscription,

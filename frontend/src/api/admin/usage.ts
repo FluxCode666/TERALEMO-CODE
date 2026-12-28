@@ -4,7 +4,7 @@
  */
 
 import { apiClient } from '../client'
-import type { AdminUsageLog, UsageQueryParams, PaginatedResponse, UsageRequestType } from '@/types'
+import type { AdminUsageLog, ClientStatsItem, UsageQueryParams, PaginatedResponse, UsageRequestType } from '@/types'
 import type { EndpointStat } from '@/types'
 
 // ==================== Types ====================
@@ -99,7 +99,33 @@ export interface AdminUsageQueryParams extends UsageQueryParams {
   status_code?: number | null
 }
 
+export type ClientStatsGroupBy = 'ua' | 'fingerprint' | 'device'
+
+export interface ClientStatsParams extends AdminUsageQueryParams {
+  group_by?: ClientStatsGroupBy
+  limit?: number
+}
+
+export interface ClientStatsResponse {
+  items: ClientStatsItem[]
+  group_by: ClientStatsGroupBy
+}
+
 // ==================== API Functions ====================
+
+/**
+ * Aggregate downstream client UA / fingerprint usage with the same filters as usage listing (admin only).
+ */
+export async function getClientStats(
+  params: ClientStatsParams,
+  options?: { signal?: AbortSignal }
+): Promise<ClientStatsResponse> {
+  const { data } = await apiClient.get<ClientStatsResponse>('/admin/usage/client-stats', {
+    params,
+    signal: options?.signal
+  })
+  return data
+}
 
 /**
  * List all usage logs with optional filters (admin only)
@@ -218,6 +244,7 @@ export async function cancelCleanupTask(taskId: number): Promise<{ id: number; s
 export const adminUsageAPI = {
   list,
   getStats,
+  getClientStats,
   searchUsers,
   searchApiKeys,
   listCleanupTasks,

@@ -179,13 +179,14 @@ func liveCallIdentity(
 		EnterpriseDepartmentID: departmentID,
 		EnterpriseMemberID:     memberID,
 
-		APIKeyID:        apiKey.ID,
-		UserID:          userID,
-		GroupID:         apiKey.GroupID,
-		SubscriptionID:  subscriptionID,
-		UserAgent:       c.GetHeader("User-Agent"),
-		IPAddress:       ip.GetClientIP(c),
-		InboundEndpoint: GetInboundEndpoint(c),
+		APIKeyID:          apiKey.ID,
+		UserID:            userID,
+		GroupID:           apiKey.GroupID,
+		SubscriptionID:    subscriptionID,
+		UserAgent:         c.GetHeader("User-Agent"),
+		IPAddress:         ip.GetClientIP(c),
+		InboundEndpoint:   GetInboundEndpoint(c),
+		ClientFingerprint: service.ClientFingerprintFromContext(c.Request.Context()),
 	}
 }
 

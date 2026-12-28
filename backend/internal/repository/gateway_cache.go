@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -422,6 +423,11 @@ func (c *gatewayCache) SaveLiveCall(ctx context.Context, record *service.LiveCal
 		"inbound_endpoint": record.InboundEndpoint,
 		"attestation":      record.AttestationCiphertext,
 	}
+	if record.ClientFingerprint != nil {
+		if payload, err := json.Marshal(record.ClientFingerprint); err == nil {
+			values["client_fingerprint"] = string(payload)
+		}
+	}
 	if record.EnterpriseID != 0 {
 		values["enterprise_id"] = record.EnterpriseID
 		values["enterprise_department_id"] = record.EnterpriseDepartmentID
@@ -471,7 +477,19 @@ func (c *gatewayCache) GetLiveCall(ctx context.Context, callHash string) (*servi
 		IPAddress:             values["ip_address"],
 		InboundEndpoint:       values["inbound_endpoint"],
 		AttestationCiphertext: values["attestation"],
+		ClientFingerprint:     decodeClientFingerprintJSON(values["client_fingerprint"]),
 	}, nil
+}
+
+func decodeClientFingerprintJSON(raw string) *service.ClientFingerprint {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var fp service.ClientFingerprint
+	if err := json.Unmarshal([]byte(raw), &fp); err != nil {
+		return nil
+	}
+	return &fp
 }
 
 func (c *gatewayCache) ClaimLiveController(ctx context.Context, callHash, controller, owner string) (bool, error) {

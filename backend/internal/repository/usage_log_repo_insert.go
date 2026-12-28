@@ -87,6 +87,7 @@ var usageLogInsertArgTypes = [...]string{
 	"boolean",     // native_compaction_v2
 	"bigint",      // enterprise_id
 	"bigint",      // enterprise_department_id
+	"bigint",      // client_fingerprint_id
 	"timestamptz", // created_at
 }
 
@@ -156,6 +157,7 @@ func (r *usageLogRepository) Create(ctx context.Context, log *service.UsageLog) 
 	if log == nil {
 		return false, nil
 	}
+	r.ensureClientFingerprint(ctx, log)
 
 	if tx := dbent.TxFromContext(ctx); tx != nil {
 		return r.createSingle(ctx, tx.Client(), log)
@@ -172,6 +174,7 @@ func (r *usageLogRepository) CreateBestEffort(ctx context.Context, log *service.
 	if log == nil {
 		return nil
 	}
+	r.ensureClientFingerprint(ctx, log)
 
 	if tx := dbent.TxFromContext(ctx); tx != nil {
 		_, err := r.createSingle(ctx, tx.Client(), log)
@@ -290,6 +293,7 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 			native_compaction_v2,
 			enterprise_id,
 			enterprise_department_id,
+			client_fingerprint_id,
 			created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9,
@@ -297,7 +301,7 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 			$12, $13, $14, $15,
 			$16, $17, $18, $19,
 			$20, $21, $22, $23, $24, $25,
-			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64
+			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65
 		)
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
 		RETURNING id, created_at
@@ -752,6 +756,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 			native_compaction_v2,
 			enterprise_id,
 			enterprise_department_id,
+			client_fingerprint_id,
 			created_at
 		) AS (VALUES `)
 
@@ -848,6 +853,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 				native_compaction_v2,
 				enterprise_id,
 				enterprise_department_id,
+				client_fingerprint_id,
 				created_at
 			)
 			SELECT
@@ -914,6 +920,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 				native_compaction_v2,
 				enterprise_id,
 				enterprise_department_id,
+				client_fingerprint_id,
 				created_at
 			FROM input
 			ON CONFLICT (request_id, api_key_id) DO NOTHING
@@ -1020,6 +1027,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			native_compaction_v2,
 			enterprise_id,
 			enterprise_department_id,
+			client_fingerprint_id,
 			created_at
 		) AS (VALUES `)
 
@@ -1112,6 +1120,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			native_compaction_v2,
 			enterprise_id,
 			enterprise_department_id,
+			client_fingerprint_id,
 			created_at
 		)
 		SELECT
@@ -1178,6 +1187,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			native_compaction_v2,
 			enterprise_id,
 			enterprise_department_id,
+			client_fingerprint_id,
 			created_at
 		FROM input
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
@@ -1252,6 +1262,7 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 			native_compaction_v2,
 			enterprise_id,
 			enterprise_department_id,
+			client_fingerprint_id,
 			created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9,
@@ -1259,7 +1270,7 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 			$12, $13, $14, $15,
 			$16, $17, $18, $19,
 			$20, $21, $22, $23, $24, $25,
-			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64
+			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65
 		)
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
 	`, prepared.args...)
@@ -1385,6 +1396,7 @@ func prepareUsageLogInsert(log *service.UsageLog) usageLogInsertPrepared {
 			log.NativeCompactionV2,
 			nullInt64(log.EnterpriseID),
 			nullInt64(log.EnterpriseDepartmentID),
+			nullInt64(log.ClientFingerprintID),
 			createdAt,
 		},
 	}

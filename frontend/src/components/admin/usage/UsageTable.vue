@@ -308,6 +308,16 @@
           <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
         </template>
 
+        <template #cell-client_fingerprint="{ row }">
+          <span
+            v-if="hasClientFingerprint(row.client_fingerprint)"
+            data-testid="client-fingerprint-cell"
+            class="block max-w-[360px] truncate font-mono text-xs text-gray-600 dark:text-gray-400"
+            :title="formatClientFingerprintDetail(row.client_fingerprint)"
+          >{{ formatClientFingerprintSummary(row.client_fingerprint) }}</span>
+          <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
+        </template>
+
         <template #cell-ip_address="{ row }">
           <div v-if="row.ip_address">
             <span class="text-sm font-mono text-gray-600 dark:text-gray-400">{{ row.ip_address }}</span>
@@ -597,6 +607,7 @@ function accountBilled(row: { total_cost?: number | null; account_stats_cost?: n
 import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
+import { formatClientFingerprintDetail, formatClientFingerprintSummary, hasClientFingerprint } from '@/utils/clientFingerprint'
 import Icon from '@/components/icons/Icon.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'
 import type { AdminUsageLog } from '@/types'

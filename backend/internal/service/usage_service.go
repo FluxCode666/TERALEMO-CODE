@@ -480,6 +480,15 @@ func (s *UsageService) GetGlobalStats(ctx context.Context, startTime, endTime ti
 	return stats, nil
 }
 
+// GetClientStats returns downstream client UA / fingerprint aggregates with the same filters as usage listing.
+func (s *UsageService) GetClientStats(ctx context.Context, filters usagestats.UsageLogFilters, groupBy, sortBy string, limit int) ([]ClientStatsItem, error) {
+	stats, err := s.usageRepo.GetClientStats(ctx, filters, groupBy, sortBy, limit)
+	if err != nil {
+		return nil, fmt.Errorf("get client stats: %w", err)
+	}
+	return stats, nil
+}
+
 // GetStatsWithFilters returns usage stats with optional filters.
 func (s *UsageService) GetStatsWithFilters(ctx context.Context, filters usagestats.UsageLogFilters) (*usagestats.UsageStats, error) {
 	stats, err := s.usageRepo.GetStatsWithFilters(ctx, filters)

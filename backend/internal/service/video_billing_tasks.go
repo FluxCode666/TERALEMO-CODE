@@ -33,6 +33,8 @@ type VideoBillingSnapshot struct {
 	IPAddress                string  `json:"ip_address,omitempty"`
 	SessionID                string  `json:"session_id,omitempty"`
 	PayloadHash              string  `json:"payload_hash,omitempty"`
+
+	ClientFingerprint *ClientFingerprint `json:"client_fingerprint,omitempty"`
 }
 
 type ReserveVideoTaskInput struct {
@@ -107,6 +109,7 @@ func (s *OpenAIGatewayService) ReserveVideoTask(ctx context.Context, input Reser
 		AccountType: input.Account.Type, AccountRateMultiplier: input.Account.BillingRateMultiplier(),
 		AccountHasQuota: input.Account.HasAnyQuotaLimit(), UserAgent: input.UserAgent, IPAddress: input.IPAddress,
 		SessionID: input.SessionID, PayloadHash: input.PayloadHash,
+		ClientFingerprint: ClientFingerprintFromContext(ctx),
 	}
 	pricingJSON, err := json.Marshal(contract)
 	if err != nil {
@@ -295,6 +298,7 @@ func (s *OpenAIGatewayService) settleVideoObservation(ctx context.Context, v *Vi
 	if snapshot.SessionID != "" {
 		usage.SessionID = &snapshot.SessionID
 	}
+	usage.ClientFingerprint = snapshot.ClientFingerprint
 	cmd := &UsageBillingCommand{RequestID: usage.RequestID, APIKeyID: v.APIKeyID, UserID: v.UserID, AccountID: v.AccountID, AccountType: snapshot.AccountType,
 		Model: contract.Model, BillingType: usage.BillingType, OutputTokens: actual.CompletionTokens, RequestPayloadHash: snapshot.PayloadHash}
 	if snapshot.AccountHasQuota {

@@ -194,6 +194,8 @@ type usageLogRepository struct {
 	bestEffortBatchOnce sync.Once
 	bestEffortBatchCh   chan usageLogBestEffortRequest
 	bestEffortRecent    *gocache.Cache
+	// 近期已确认写入字典表的指纹 ID，避免每条用量都重复写 client_fingerprints。
+	knownFingerprints *gocache.Cache
 }
 
 func NewUsageLogRepository(client *dbent.Client, sqlDB *sql.DB) service.UsageLogRepository {
@@ -207,6 +209,7 @@ func newUsageLogRepositoryWithSQL(client *dbent.Client, sqlq sqlExecutor) *usage
 		repo.db = db
 	}
 	repo.bestEffortRecent = gocache.New(usageLogBestEffortRecentTTL, time.Minute)
+	repo.knownFingerprints = gocache.New(clientFingerprintKnownTTL, 10*time.Minute)
 	return repo
 }
 

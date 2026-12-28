@@ -983,3 +983,49 @@ describe('admin UsageTable deleted-user badge', () => {
     expect(wrapper.text()).toContain('active@test.com')
   })
 })
+
+describe('admin UsageTable client fingerprint cell', () => {
+  const DataTableStubWithFingerprint = {
+    props: ['data'],
+    template: `
+      <div>
+        <div v-for="row in data" :key="row.request_id">
+          <slot name="cell-client_fingerprint" :row="row" />
+        </div>
+      </div>
+    `,
+  }
+
+  it('renders a summary with full detail in the title', () => {
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [{
+          ...baseImageRow,
+          request_id: 'r1',
+          client_fingerprint: { x_app: 'cli', sdk_lang: 'js', sdk_version: '0.60.0', os: 'MacOS', device_id: '0123456789abcdef' },
+        }],
+        loading: false,
+        columns: [{ key: 'client_fingerprint', label: 'Client Fingerprint' }],
+      },
+      global: { stubs: { DataTable: DataTableStubWithFingerprint, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    const cell = wrapper.find('[data-testid="client-fingerprint-cell"]')
+    expect(cell.exists()).toBe(true)
+    expect(cell.text()).toContain('cli · js 0.60.0 · MacOS · dev 01234567')
+    expect(cell.attributes('title')).toContain('X-App: cli')
+    expect(cell.attributes('title')).toContain('Device: 0123456789abcdef')
+  })
+
+  it('falls back to a dash for historical rows without fingerprint', () => {
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [{ ...baseImageRow, request_id: 'r2', client_fingerprint: null }],
+        loading: false,
+        columns: [{ key: 'client_fingerprint', label: 'Client Fingerprint' }],
+      },
+      global: { stubs: { DataTable: DataTableStubWithFingerprint, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    expect(wrapper.find('[data-testid="client-fingerprint-cell"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('-')
+  })
+})

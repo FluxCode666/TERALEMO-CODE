@@ -43,6 +43,15 @@ func gatewayStreamHasOnlyHeartbeats(c *gin.Context) bool {
 // claudeCodeValidator is a singleton validator for Claude Code client detection
 var claudeCodeValidator = service.NewClaudeCodeValidator()
 
+// applyClientDeviceID 把请求体 metadata.user_id 中解析出的设备 ID 补进客户端指纹。
+// 仅用于管理端用量分析，不影响鉴权、计费或调度。
+func applyClientDeviceID(c *gin.Context, parsedReq *service.ParsedRequest) {
+	if c == nil || c.Request == nil || parsedReq == nil || parsedReq.MetadataUserID == "" {
+		return
+	}
+	c.Request = c.Request.WithContext(service.WithClientDeviceID(c.Request.Context(), parsedReq.MetadataUserID))
+}
+
 // SetClaudeCodeClientContext 检查请求是否来自 Claude Code 客户端，并设置到 context 中
 // 返回更新后的 context
 func SetClaudeCodeClientContext(c *gin.Context, body []byte, parsedReq *service.ParsedRequest) {

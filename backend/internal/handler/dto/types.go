@@ -711,6 +711,9 @@ type AdminUsageLog struct {
 	// AccountStatsCost 自定义定价规则计算的账号统计费用（nil 表示使用默认公式）
 	AccountStatsCost *float64 `json:"account_stats_cost,omitempty"`
 
+	// ClientFingerprint 客户端自报的 SDK、系统、身份头与设备信息，仅管理端可见。
+	ClientFingerprint *service.ClientFingerprint `json:"client_fingerprint,omitempty"`
+
 	// IPAddress 用户请求 IP
 	IPAddress *string `json:"ip_address,omitempty"`
 
