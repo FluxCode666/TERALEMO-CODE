@@ -495,6 +495,30 @@ export default {
     exportExcelFailed: '使用数据导出失败',
     imageUnit: '张',
     userAgent: 'User-Agent',
+    clientFingerprint: {
+      column: '客户端指纹'
+    },
+    clientStats: {
+      subtitle: '按当前筛选与时间范围统计下游客户端的 UA、指纹与设备用量',
+      groupCount: '共 {count} 组',
+      groupBy: {
+        ua: '按 User-Agent',
+        fingerprint: '按完整指纹',
+        device: '按设备 ID'
+      },
+      columns: {
+        userAgent: 'User-Agent',
+        fingerprint: '客户端指纹',
+        device: '设备 ID',
+        requests: '请求数',
+        users: '用户数',
+        apiKeys: 'Key 数',
+        lastSeen: '最近出现'
+      },
+      unknownUA: '（未知 UA）',
+      unknownDevice: '（未知设备）',
+      noFingerprint: '无指纹头信息'
+    },
     ipGeo: {
       fetch: '获取地区',
       fetching: '获取中...',
@@ -510,7 +534,7 @@ export default {
       detailAccuracy: '定位精度',
       detailCoordinates: '坐标',
     },
-    tabs: { usage: '用量明细', errors: '错误请求', ranking: '用户排行' },
+    tabs: { usage: '用量明细', errors: '错误请求', ranking: '用户排行', clients: '客户端统计' },
     errors: {
       time: '时间', model: '模型', endpoint: '端点', status: '状态码',
       category: '分类', platform: '平台', message: '错误信息',

@@ -89,6 +89,12 @@ func TestMigrationsRunner_IsIdempotent_AndSchemaIsUpToDate(t *testing.T) {
 	requireColumn(t, tx, "usage_logs", "upstream_model_mismatch", "boolean", 0, true)
 	requireIndex(t, tx, "usage_logs", usageLogsUpstreamModelMismatchIndex)
 
+	// usage_logs.client_fingerprint_id 引用去重字典 client_fingerprints（无外键，历史行为 NULL）。
+	requireColumn(t, tx, "usage_logs", "client_fingerprint_id", "bigint", 0, true)
+	requireColumn(t, tx, "client_fingerprints", "id", "bigint", 0, false)
+	requireColumn(t, tx, "client_fingerprints", "fingerprint", "jsonb", 0, false)
+	requireColumn(t, tx, "client_fingerprints", "created_at", "timestamp with time zone", 0, false)
+
 	var mismatchIndexDef string
 	require.NoError(t, tx.QueryRowContext(context.Background(), `
 SELECT pg_get_indexdef(i.indexrelid)

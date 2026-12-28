@@ -78,6 +78,7 @@ var settledVideoUsageColumns = [...]string{
 	"native_compaction_v2",
 	"enterprise_id",
 	"enterprise_department_id",
+	"client_fingerprint_id",
 	"created_at",
 }
 
@@ -92,6 +93,7 @@ func (r *usageLogRepository) UpsertSettledVideoUsage(ctx context.Context, usageL
 	if r == nil || r.sql == nil {
 		return errors.New("usage log repository is unavailable")
 	}
+	r.ensureClientFingerprint(ctx, usageLog)
 	prepared := prepareUsageLogInsert(usageLog)
 	if len(prepared.args) != len(settledVideoUsageColumns) {
 		return errors.New("settled video usage column count mismatch")

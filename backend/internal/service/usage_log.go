@@ -101,6 +101,31 @@ func ApplyLegacyRequestFields(requestType RequestType, fallbackStream bool, fall
 	}
 }
 
+// ClientStatsItem 是按 UA / 指纹 / 设备聚合后的下游客户端用量。
+type ClientStatsItem struct {
+	UserAgent    string             `json:"user_agent"`
+	Fingerprint  *ClientFingerprint `json:"fingerprint,omitempty"`
+	DeviceID     string             `json:"device_id,omitempty"`
+	Requests     int64              `json:"requests"`
+	Users        int64              `json:"users"`
+	APIKeys      int64              `json:"api_keys"`
+	InputTokens  int64              `json:"input_tokens"`
+	OutputTokens int64              `json:"output_tokens"`
+	CacheTokens  int64              `json:"cache_tokens"`
+	TotalTokens  int64              `json:"total_tokens"`
+	Cost         float64            `json:"cost"`
+	ActualCost   float64            `json:"actual_cost"`
+	AccountCost  float64            `json:"account_cost"`
+	LastSeen     time.Time          `json:"last_seen"`
+}
+
+// 客户端统计分组维度。
+const (
+	ClientStatsGroupByUA          = "ua"
+	ClientStatsGroupByFingerprint = "fingerprint"
+	ClientStatsGroupByDevice      = "device"
+)
+
 type UsageLog struct {
 	ID        int64
 	UserID    int64
@@ -189,6 +214,10 @@ type UsageLog struct {
 	// (e.g. the session_id / X-Session-Id headers). Nil when the client sent no
 	// valid session header. It is never derived from prompt_cache_key or content.
 	SessionID *string
+	// ClientFingerprint 是客户端自报的环境与身份信息，仅管理端可见；落库时写入去重字典表，
+	// 本行只存 ClientFingerprintID（由仓储层派生，调用方无需设置）。
+	ClientFingerprint   *ClientFingerprint
+	ClientFingerprintID *int64
 	// UpstreamRequestID 是直接上游在响应头中声明的请求标识，只读账户
 	// extra.upstream_request_id_header 指定的头；账户未指定头名、WS 轮次
 	// 与上游没有该头的路径为 nil。

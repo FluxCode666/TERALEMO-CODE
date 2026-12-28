@@ -44,13 +44,14 @@ type LiveCallIdentity struct {
 	EnterpriseDepartmentID int64
 	EnterpriseMemberID     int64
 
-	APIKeyID        int64
-	UserID          int64
-	GroupID         *int64
-	SubscriptionID  *int64
-	UserAgent       string
-	IPAddress       string
-	InboundEndpoint string
+	APIKeyID          int64
+	UserID            int64
+	GroupID           *int64
+	SubscriptionID    *int64
+	UserAgent         string
+	IPAddress         string
+	InboundEndpoint   string
+	ClientFingerprint *ClientFingerprint
 }
 
 type LiveCallRecord struct {
@@ -74,6 +75,8 @@ type LiveCallRecord struct {
 	UserAgent       string
 	IPAddress       string
 	InboundEndpoint string
+	// ClientFingerprint 是创建会话的请求所带的客户端指纹。
+	ClientFingerprint *ClientFingerprint
 	// AttestationCiphertext 仅用于让同一会话的 Sideband 复用创建时的证明。
 	AttestationCiphertext string
 }

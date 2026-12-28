@@ -430,6 +430,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		ImageSizeSource:          optionalTrimmedStringPtr(result.ImageSizeSource),
 		ImageSizeBreakdown:       imageSizeBreakdown,
 		NativeCompactionV2:       input.NativeCompactionV2,
+		ClientFingerprint:        ClientFingerprintFromContext(ctx),
 	}
 	if frozen := input.VideoPricingContract; frozen != nil {
 		usageLog.Model = frozen.Model

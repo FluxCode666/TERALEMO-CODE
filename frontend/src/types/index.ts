@@ -1869,7 +1869,42 @@ export interface UsageLogAccountSummary {
   name: string
 }
 
+export interface ClientFingerprint {
+  sdk_lang?: string
+  sdk_version?: string
+  os?: string
+  arch?: string
+  runtime?: string
+  runtime_version?: string
+  x_app?: string
+  originator?: string
+  client_version?: string
+  anthropic_beta?: string
+  anthropic_version?: string
+  openai_beta?: string
+  device_id?: string
+}
+
+export interface ClientStatsItem {
+  user_agent: string
+  fingerprint?: ClientFingerprint | null
+  device_id?: string
+  requests: number
+  users: number
+  api_keys: number
+  input_tokens: number
+  output_tokens: number
+  cache_tokens: number
+  total_tokens: number
+  cost: number
+  actual_cost: number
+  account_cost: number
+  last_seen: string
+}
+
 export interface AdminUsageLog extends UsageLog {
+  /** 客户端自报的 SDK/系统/身份头/设备信息，仅管理端返回；历史行为 null */
+  client_fingerprint?: ClientFingerprint | null
   upstream_model?: string | null
   upstream_reasoning_effort?: string | null
   upstream_response_model?: string | null

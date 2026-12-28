@@ -232,6 +232,7 @@ func (s *OpenAIGatewayService) CreateLiveCall(
 			UserAgent:             identity.UserAgent,
 			IPAddress:             identity.IPAddress,
 			InboundEndpoint:       identity.InboundEndpoint,
+			ClientFingerprint:     identity.ClientFingerprint,
 			AttestationCiphertext: attestationCiphertext,
 		}
 		mappingTTL := s.liveMaxSessionDuration() + 5*time.Minute
@@ -854,6 +855,8 @@ func (s *OpenAIGatewayService) finalizeLiveCall(record *LiveCallRecord) {
 		InboundEndpoint:  &inboundEndpoint,
 		UpstreamEndpoint: &upstreamEndpoint,
 		CreatedAt:        record.CreatedAt,
+
+		ClientFingerprint: record.ClientFingerprint,
 	}
 	ApplyUsageLogPayerIdentity(usageLog, record.EnterpriseID, record.EnterpriseDepartmentID)
 	writeUsageLogBestEffort(context.Background(), s.usageLogRepo, usageLog, "service.openai_live")
