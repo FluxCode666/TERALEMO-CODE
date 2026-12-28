@@ -496,8 +496,10 @@ func TestDynamicVirtualPoolReporter_HotReloadBaseURLAndDefaultOff(t *testing.T) 
 	}))
 	defer serverB.Close()
 
-	// No write token -> disabled even with SettingService.
-	require.Nil(t, ProvideVirtualPoolReporter(&config.Config{}, settingSvc))
+	// No write token anywhere -> the reporter runs but an enabled pool stays inactive.
+	tokenless := ProvideVirtualPoolReporter(&config.Config{}, settingSvc)
+	require.NotNil(t, tokenless)
+	t.Cleanup(tokenless.Stop)
 
 	// Static Enabled=false with write token: default off until admin enables a pool.
 	reporter := ProvideVirtualPoolReporter(&config.Config{

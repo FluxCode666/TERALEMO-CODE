@@ -665,6 +665,7 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		adminSettings.PUT("", h.Admin.Setting.UpdateSettings)
 		adminSettings.GET("/virtual-pools", h.Admin.Setting.GetVirtualPools)
 		adminSettings.PUT("/virtual-pools", h.Admin.Setting.UpdateVirtualPools)
+		adminSettings.POST("/virtual-pools/:id/test", h.Admin.Setting.CheckVirtualPool)
 		adminSettings.GET("/model-allowlist", h.Admin.Setting.GetModelAllowlist)
 		adminSettings.PUT("/model-allowlist", h.Admin.Setting.UpdateModelAllowlist)
 		adminSettings.PUT("/model-allowlist/enabled", h.Admin.Setting.ToggleModelAllowlist)

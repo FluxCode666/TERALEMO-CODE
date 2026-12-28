@@ -27,6 +27,11 @@
           <input id="vp-base-url" v-model="form.base_url" class="input mt-1" placeholder="http://127.0.0.1:8788" />
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.virtualPools.baseUrlHint') }}</p>
         </div>
+        <div class="sm:col-span-2">
+          <label class="input-label" for="vp-write-token">{{ t('admin.settings.virtualPools.writeToken') }}</label>
+          <input id="vp-write-token" v-model="form.write_token" type="password" class="input mt-1" maxlength="512" autocomplete="new-password" spellcheck="false" :placeholder="tokenPlaceholder" />
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.virtualPools.writeTokenHint') }}</p>
+        </div>
       </div>
       <label class="flex items-center gap-2 text-sm">
         <input v-model="form.enabled" type="checkbox" class="h-4 w-4" />
@@ -48,15 +53,20 @@
           <th class="py-2 pr-4">{{ t('admin.settings.virtualPools.id') }}</th>
           <th class="py-2 pr-4">{{ t('admin.settings.virtualPools.name') }}</th>
           <th class="py-2 pr-4">{{ t('admin.settings.virtualPools.baseUrl') }}</th>
+          <th class="py-2 pr-4">{{ t('admin.settings.virtualPools.writeToken') }}</th>
           <th class="py-2 pr-4">{{ t('admin.settings.virtualPools.status') }}</th>
           <th class="py-2">{{ t('admin.settings.virtualPools.actions') }}</th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="pool in pools" :key="pool.id" class="border-b border-gray-100 dark:border-dark-700">
+        <template v-for="pool in pools" :key="pool.id">
+        <tr class="border-b border-gray-100 dark:border-dark-700">
           <td class="py-2 pr-4 font-mono text-xs">{{ pool.id }}</td>
           <td class="py-2 pr-4">{{ pool.name }}</td>
           <td class="py-2 pr-4 font-mono text-xs">{{ pool.base_url || '—' }}</td>
+          <td class="py-2 pr-4" :class="hasToken(pool) ? '' : 'text-red-600 dark:text-red-400'">
+            {{ t(`admin.settings.virtualPools.tokenSource.${pool.token_source || 'none'}`) }}
+          </td>
           <td class="py-2 pr-4">
             <span :class="pool.enabled ? 'text-green-600 dark:text-green-400' : 'text-gray-500 dark:text-gray-400'">
               {{ pool.enabled ? t('admin.settings.virtualPools.enabled') : t('admin.settings.virtualPools.disabled') }}
@@ -64,6 +74,9 @@
           </td>
           <td class="py-2">
             <div class="flex gap-2">
+              <button type="button" class="btn" :disabled="busy || testingId !== null" :data-testid="`virtual-pool-test-${pool.id}`" @click="test(pool)">
+                {{ testingId === pool.id ? t('admin.settings.virtualPools.testing') : t('admin.settings.virtualPools.test') }}
+              </button>
               <button type="button" class="btn" :disabled="busy" @click="openEdit(pool)">{{ t('admin.settings.virtualPools.edit') }}</button>
               <button type="button" class="btn" :disabled="busy" :data-testid="`virtual-pool-toggle-${pool.id}`" @click="toggle(pool)">
                 {{ pool.enabled ? t('admin.settings.virtualPools.disable') : t('admin.settings.virtualPools.enable') }}
@@ -74,6 +87,15 @@
             </div>
           </td>
         </tr>
+        <tr v-if="testResults[pool.id]" :data-testid="`virtual-pool-test-result-${pool.id}`">
+          <td colspan="6" class="pb-3">
+            <p role="status" class="text-sm" :class="testResults[pool.id].ok ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">
+              {{ testResults[pool.id].message }}
+            </p>
+            <p v-for="note in testResults[pool.id].notes" :key="note" class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ note }}</p>
+          </td>
+        </tr>
+        </template>
       </tbody>
     </table>
     <ConfirmDialog
@@ -88,10 +110,10 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
-import { getVirtualPools, saveVirtualPools, type VirtualPoolRegistration } from '@/api/admin/virtualPools'
+import { getVirtualPools, saveVirtualPools, testVirtualPool, type VirtualPoolCheckResult, type VirtualPoolRegistration } from '@/api/admin/virtualPools'
 
 const { t } = useI18n()
 const pools = ref<VirtualPoolRegistration[]>([])
@@ -103,7 +125,13 @@ const formOpen = ref(false)
 const editingId = ref<string | null>(null)
 const formError = ref('')
 const deleteTarget = ref<VirtualPoolRegistration | null>(null)
-const form = reactive({ id: '', name: '', base_url: '', enabled: true })
+const form = reactive({ id: '', name: '', base_url: '', write_token: '', enabled: true })
+const testingId = ref<string | null>(null)
+const testResults = ref<Record<string, { ok: boolean; message: string; notes: string[] }>>({})
+
+const hasToken = (pool?: VirtualPoolRegistration) => pool?.token_source === 'pool' || pool?.token_source === 'deployment'
+const tokenPlaceholder = computed(() =>
+  hasToken(pools.value.find((pool) => pool.id === editingId.value)) ? t('admin.settings.virtualPools.writeTokenKeep') : '')
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/
 
@@ -121,14 +149,14 @@ async function load() {
 
 function openCreate() {
   editingId.value = null
-  Object.assign(form, { id: '', name: '', base_url: '', enabled: true })
+  Object.assign(form, { id: '', name: '', base_url: '', write_token: '', enabled: true })
   formError.value = ''
   formOpen.value = true
 }
 
 function openEdit(pool: VirtualPoolRegistration) {
   editingId.value = pool.id
-  Object.assign(form, { id: pool.id, name: pool.name, base_url: pool.base_url ?? '', enabled: pool.enabled })
+  Object.assign(form, { id: pool.id, name: pool.name, base_url: pool.base_url ?? '', write_token: '', enabled: pool.enabled })
   formError.value = ''
   formOpen.value = true
 }
@@ -150,7 +178,9 @@ async function persist(next: VirtualPoolRegistration[]) {
   try {
     pools.value = await saveVirtualPools(next)
     formOpen.value = false
+    form.write_token = ''
     deleteTarget.value = null
+    testResults.value = {}
   } catch (caught) {
     saveError.value = (caught as { message?: string }).message || t('admin.settings.virtualPools.saveError')
   } finally {
@@ -170,11 +200,51 @@ async function save() {
     name: form.name.trim(),
     enabled: form.enabled,
     base_url: form.base_url.trim() || undefined,
+    write_token: form.write_token.trim() || undefined,
   }
   const next = editingId.value === null
     ? [...pools.value, entry]
     : pools.value.map((pool) => (pool.id === editingId.value ? entry : pool))
   await persist(next)
+}
+
+function describeCheck(pool: VirtualPoolRegistration, result: VirtualPoolCheckResult) {
+  const key = 'admin.settings.virtualPools.testResult'
+  const notes: string[] = []
+  if (result.ok) {
+    notes.push(result.last_event_at
+      ? t(`${key}.lastEvent`, { total: result.events_total, time: new Date(result.last_event_at).toLocaleString() })
+      : t(`${key}.noEvents`))
+    if (result.available_accounts === 0) notes.push(t(`${key}.noAvailableAccounts`))
+  }
+  if (result.bound_accounts === 0) notes.push(t(`${key}.noBoundAccounts`))
+  return {
+    ok: result.ok,
+    message: t(`${key}.${result.code}`, {
+      id: pool.id,
+      expected: result.expected_pool_id ?? '',
+      status: result.status_code ?? 0,
+      latency: result.latency_ms,
+      bound: result.bound_accounts,
+    }),
+    notes,
+  }
+}
+
+async function test(pool: VirtualPoolRegistration) {
+  testingId.value = pool.id
+  delete testResults.value[pool.id]
+  try {
+    testResults.value[pool.id] = describeCheck(pool, await testVirtualPool(pool.id))
+  } catch (caught) {
+    testResults.value[pool.id] = {
+      ok: false,
+      message: (caught as { message?: string }).message || t('admin.settings.virtualPools.testError'),
+      notes: [],
+    }
+  } finally {
+    testingId.value = null
+  }
 }
 
 async function toggle(pool: VirtualPoolRegistration) {

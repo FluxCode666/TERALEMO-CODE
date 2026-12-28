@@ -32,6 +32,8 @@ type virtualPoolUsage struct {
 	OutputTokens             int `json:"output_tokens"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+	// Portion of CacheCreationInputTokens written with the 1-hour TTL, which is priced higher.
+	CacheCreation1hInputTokens int `json:"cache_creation_1h_input_tokens,omitempty"`
 }
 
 type virtualPoolEvent struct {
@@ -48,13 +50,15 @@ type virtualPoolEvent struct {
 	Status                 string            `json:"status"`
 	Usage                  *virtualPoolUsage `json:"usage"`
 
-	// endpoint is internal delivery routing state and must never be serialized into the payload.
-	endpoint string `json:"-"`
+	// Internal delivery routing state; must never be serialized into the payload.
+	endpoint   string
+	writeToken string
 }
 
 type resolvedVirtualPool struct {
-	id       string
-	endpoint string
+	id         string
+	endpoint   string
+	writeToken string
 }
 
 type virtualPoolSnapshot struct {
@@ -76,6 +80,7 @@ type VirtualPoolReporter struct {
 
 	dynamicMode  bool
 	poolSnapshot atomic.Value // *virtualPoolSnapshot
+	lastSkipped  atomic.Value // string; repeats of the same skip list are not logged again
 	unsubscribe  func()
 	syncReader   func(context.Context) ([]VirtualPoolRegistration, error)
 }
@@ -138,9 +143,9 @@ func NewVirtualPoolReporter(cfg *config.Config) *VirtualPoolReporter {
 }
 
 // NewDynamicVirtualPoolReporter constructs a reporter backed by SettingService's dynamic
-// virtual pool registrations. Even when gateway.virtual_pool.enabled is false by default,
-// supplying a write_token allows admins to register and enable pools at runtime with zero
-// restart; when no enabled pools are registered, Begin returns nil and no events are sent.
+// virtual pool registrations. It always starts, so admins can register pools together with
+// their write tokens at runtime; Begin returns nil until an enabled, fully configured pool
+// exists. gateway.virtual_pool.base_url / write_token act as defaults for pools without their own.
 func NewDynamicVirtualPoolReporter(cfg *config.Config, settingService *SettingService) *VirtualPoolReporter {
 	if settingService == nil {
 		return NewVirtualPoolReporter(cfg)
@@ -150,20 +155,15 @@ func NewDynamicVirtualPoolReporter(cfg *config.Config, settingService *SettingSe
 	}
 	settings := cfg.Gateway.VirtualPool
 	token := strings.TrimSpace(settings.WriteToken)
-	if token == "" || strings.ContainsAny(token, " \t\r\n") {
-		if settings.Enabled || token != "" {
-			logger.L().Warn("virtual_pool.reporter_invalid_configuration")
-		}
-		return nil
+	if token != "" && !validVirtualPoolToken(token) {
+		logger.L().Warn("virtual_pool.reporter_invalid_default_write_token")
+		token = ""
 	}
 	var defaultEndpoint string
 	if strings.TrimSpace(settings.BaseURL) != "" {
 		parsed, err := ParseVirtualPoolEndpoint(settings.BaseURL)
 		if err != nil {
 			logger.L().Warn("virtual_pool.reporter_invalid_default_base_url")
-			if settings.Enabled {
-				return nil
-			}
 		} else {
 			defaultEndpoint = parsed
 		}
@@ -214,6 +214,7 @@ func (r *VirtualPoolReporter) UpdatePools(pools []VirtualPoolRegistration) {
 		return
 	}
 	resolved := make(map[string]resolvedVirtualPool, len(pools))
+	var skipped []string
 	for _, pool := range pools {
 		if !pool.Enabled {
 			continue
@@ -226,16 +227,30 @@ func (r *VirtualPoolReporter) UpdatePools(pools []VirtualPoolRegistration) {
 		if rawURL := strings.TrimSpace(pool.BaseURL); rawURL != "" {
 			parsed, err := ParseVirtualPoolEndpoint(rawURL)
 			if err != nil {
-				logger.L().Warn("virtual_pool.reporter_skip_invalid_pool_url", zap.String("pool_id", id))
+				skipped = append(skipped, id+":invalid_base_url")
 				continue
 			}
 			endpoint = parsed
 		}
 		if endpoint == "" {
-			logger.L().Warn("virtual_pool.reporter_skip_pool_without_base_url", zap.String("pool_id", id))
+			skipped = append(skipped, id+":missing_base_url")
 			continue
 		}
-		resolved[id] = resolvedVirtualPool{id: id, endpoint: endpoint}
+		writeToken := pool.resolvedToken
+		if writeToken == "" && pool.TokenSource != VirtualPoolTokenSourceInvalid {
+			writeToken = r.writeToken
+		}
+		if writeToken == "" {
+			skipped = append(skipped, id+":missing_write_token")
+			continue
+		}
+		resolved[id] = resolvedVirtualPool{id: id, endpoint: endpoint, writeToken: writeToken}
+	}
+	// Enabled but unusable pools drop every event, so make them visible. This also runs on the
+	// periodic sync; only log when the list changes.
+	summary := strings.Join(skipped, ",")
+	if previous, _ := r.lastSkipped.Swap(summary).(string); summary != "" && summary != previous {
+		logger.L().Warn("virtual_pool.reporter_pools_not_reporting", zap.Strings("pools", skipped))
 	}
 	r.poolSnapshot.Store(&virtualPoolSnapshot{pools: resolved})
 }
@@ -257,6 +272,7 @@ func (r *VirtualPoolReporter) Stop() {
 type VirtualPoolAttempt struct {
 	poolID            string
 	endpoint          string
+	writeToken        string
 	stream            bool
 	sent              bool
 	finalized         bool
@@ -274,7 +290,7 @@ func (r *VirtualPoolReporter) Begin(account *Account, stream bool) *VirtualPoolA
 	if poolID == "" {
 		return nil
 	}
-	endpoint := r.endpoint
+	endpoint, writeToken := r.endpoint, r.writeToken
 	if r.dynamicMode {
 		snap, _ := r.poolSnapshot.Load().(*virtualPoolSnapshot)
 		if snap == nil {
@@ -284,9 +300,9 @@ func (r *VirtualPoolReporter) Begin(account *Account, stream bool) *VirtualPoolA
 		if !ok || resolved.endpoint == "" {
 			return nil
 		}
-		endpoint = resolved.endpoint
+		endpoint, writeToken = resolved.endpoint, resolved.writeToken
 	}
-	return &VirtualPoolAttempt{poolID: poolID, endpoint: endpoint, stream: stream}
+	return &VirtualPoolAttempt{poolID: poolID, endpoint: endpoint, writeToken: writeToken, stream: stream}
 }
 
 type virtualPoolAttemptKey struct{}
@@ -360,7 +376,13 @@ func virtualPoolTokens(usage ClaudeUsage) *virtualPoolUsage {
 	if cacheCreation == 0 {
 		cacheCreation = max(0, usage.CacheCreation5mTokens) + max(0, usage.CacheCreation1hTokens)
 	}
-	values := virtualPoolUsage{max(0, usage.InputTokens), max(0, usage.OutputTokens), cacheCreation, max(0, usage.CacheReadInputTokens)}
+	values := virtualPoolUsage{
+		InputTokens:                max(0, usage.InputTokens),
+		OutputTokens:               max(0, usage.OutputTokens),
+		CacheCreationInputTokens:   cacheCreation,
+		CacheReadInputTokens:       max(0, usage.CacheReadInputTokens),
+		CacheCreation1hInputTokens: min(cacheCreation, max(0, usage.CacheCreation1hTokens)),
+	}
 	if values == (virtualPoolUsage{}) {
 		return nil
 	}
@@ -381,7 +403,7 @@ func (r *VirtualPoolReporter) Enqueue(attempt *VirtualPoolAttempt, clientRequest
 		Sub2APIRequestID: optionalVirtualPoolString(requestID), UpstreamRequestID: optionalVirtualPoolString(attempt.upstreamRequestID),
 		SessionKey: optionalVirtualPoolString(r.sessionKey(callerID, signal)), Model: optionalVirtualPoolString(sanitizeSessionID(model)),
 		EndedAt: time.Now().UTC(), Status: "failed",
-		endpoint: endpoint,
+		endpoint: endpoint, writeToken: attempt.writeToken,
 	}
 	if !startedAt.IsZero() {
 		start := startedAt.UTC()
@@ -462,7 +484,7 @@ func (r *VirtualPoolReporter) send(ctx context.Context, event virtualPoolEvent) 
 		if err != nil {
 			break
 		}
-		req.Header.Set("Authorization", "Bearer "+r.writeToken)
+		req.Header.Set("Authorization", "Bearer "+event.writeToken)
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := r.client.Do(req)
 		if err != nil {
@@ -479,6 +501,6 @@ func (r *VirtualPoolReporter) send(ctx context.Context, event virtualPoolEvent) 
 		}
 	}
 	if ctx.Err() == nil {
-		logger.L().Warn("virtual_pool.reporter_delivery_failed", zap.String("event_id", event.EventID), zap.Int("status_code", statusCode))
+		logger.L().Warn("virtual_pool.reporter_delivery_failed", zap.String("event_id", event.EventID), zap.String("pool_id", event.PoolID), zap.Int("status_code", statusCode))
 	}
 }

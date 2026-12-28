@@ -19,13 +19,36 @@ const (
 
 var virtualPoolIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
+// Where a pool's write token comes from. TokenSourceInvalid marks a stored token that can no
+// longer be decrypted (e.g. the encryption key was rotated) and has to be entered again.
+const (
+	VirtualPoolTokenSourcePool       = "pool"
+	VirtualPoolTokenSourceDeployment = "deployment"
+	VirtualPoolTokenSourceInvalid    = "invalid"
+)
+
 // VirtualPoolRegistration represents an admin-registered virtual account pool.
-// Write tokens are supplied via deployment config and are never persisted or exposed here.
+// WriteToken is input-only: a non-empty value replaces the stored token, an empty value keeps it.
+// Tokens are persisted encrypted and never returned; TokenSource tells admins whether one is set.
 type VirtualPoolRegistration struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Enabled bool   `json:"enabled"`
-	BaseURL string `json:"base_url,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Enabled     bool   `json:"enabled"`
+	BaseURL     string `json:"base_url,omitempty"`
+	WriteToken  string `json:"write_token,omitempty"`
+	TokenSource string `json:"token_source,omitempty"`
+
+	resolvedToken  string
+	encryptedToken string
+}
+
+// storedVirtualPoolRegistration is the persisted shape; only the ciphertext reaches the database.
+type storedVirtualPoolRegistration struct {
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Enabled             bool   `json:"enabled"`
+	BaseURL             string `json:"base_url,omitempty"`
+	WriteTokenEncrypted string `json:"write_token_encrypted,omitempty"`
 }
 
 // VirtualPoolAccountBindingReader checks whether any active account is still bound to a pool.
@@ -60,6 +83,10 @@ func ValidateVirtualPoolBaseURL(raw string) (string, error) {
 
 // ParseVirtualPoolEndpoint validates a virtual pool base URL and returns its usage event endpoint.
 func ParseVirtualPoolEndpoint(rawBaseURL string) (string, error) {
+	return parseVirtualPoolURL(rawBaseURL, "events/v1/usage")
+}
+
+func parseVirtualPoolURL(rawBaseURL, path string) (string, error) {
 	trimmed := strings.TrimSpace(rawBaseURL)
 	if trimmed == "" {
 		return "", infraerrors.BadRequest("VIRTUAL_POOL_INVALID_BASE_URL", "virtual pool base_url is required")
@@ -77,7 +104,7 @@ func ParseVirtualPoolEndpoint(rawBaseURL string) (string, error) {
 			"virtual pool base_url must be a valid http or https URL without credentials, query, or fragment",
 		)
 	}
-	return base.JoinPath("events/v1/usage").String(), nil
+	return base.JoinPath(path).String(), nil
 }
 
 func cloneVirtualPoolRegistrations(pools []VirtualPoolRegistration) []VirtualPoolRegistration {
@@ -95,6 +122,63 @@ func (s *SettingService) SetVirtualPoolAccountBindingReader(reader VirtualPoolAc
 		return
 	}
 	s.virtualPoolAccountReader = reader
+}
+
+// SetVirtualPoolTokenEncryptor injects the encryptor protecting per-pool write tokens at rest.
+func (s *SettingService) SetVirtualPoolTokenEncryptor(encryptor SecretEncryptor) {
+	if s == nil {
+		return
+	}
+	s.virtualPoolTokenEncryptor = encryptor
+}
+
+func validVirtualPoolToken(token string) bool {
+	return token != "" && len(token) <= 512 && !strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' })
+}
+
+func (s *SettingService) deploymentVirtualPoolToken() string {
+	if s == nil || s.cfg == nil {
+		return ""
+	}
+	token := strings.TrimSpace(s.cfg.Gateway.VirtualPool.WriteToken)
+	if !validVirtualPoolToken(token) {
+		return ""
+	}
+	return token
+}
+
+// resolveVirtualPoolToken fills the effective token: the pool's own one, else the deployment default.
+func (s *SettingService) resolveVirtualPoolToken(pool *VirtualPoolRegistration) {
+	pool.WriteToken, pool.resolvedToken, pool.TokenSource = "", "", ""
+	if pool.encryptedToken != "" {
+		if s.virtualPoolTokenEncryptor != nil {
+			if token, err := s.virtualPoolTokenEncryptor.Decrypt(pool.encryptedToken); err == nil && validVirtualPoolToken(token) {
+				pool.resolvedToken, pool.TokenSource = token, VirtualPoolTokenSourcePool
+				return
+			}
+		}
+		pool.TokenSource = VirtualPoolTokenSourceInvalid
+		return
+	}
+	if token := s.deploymentVirtualPoolToken(); token != "" {
+		pool.resolvedToken, pool.TokenSource = token, VirtualPoolTokenSourceDeployment
+	}
+}
+
+func (s *SettingService) encryptVirtualPoolToken(token string) (string, error) {
+	if !validVirtualPoolToken(token) {
+		return "", infraerrors.BadRequest("VIRTUAL_POOL_INVALID_TOKEN", "write_token must be 1-512 printable characters without spaces")
+	}
+	// An auto-generated key changes on restart, which would silently make the stored token unreadable.
+	if s.virtualPoolTokenEncryptor == nil || !s.IsTotpEncryptionKeyConfigured() {
+		return "", infraerrors.BadRequest("VIRTUAL_POOL_ENCRYPTION_KEY_REQUIRED",
+			"a fixed TOTP_ENCRYPTION_KEY must be configured before write tokens can be stored")
+	}
+	encrypted, err := s.virtualPoolTokenEncryptor.Encrypt(token)
+	if err != nil {
+		return "", fmt.Errorf("encrypt virtual pool write token: %w", err)
+	}
+	return encrypted, nil
 }
 
 // SubscribeVirtualPoolRegistrations registers a synchronous callback invoked immediately after
@@ -153,12 +237,18 @@ func (s *SettingService) GetVirtualPoolRegistrations(ctx context.Context) ([]Vir
 	if strings.TrimSpace(raw) == "" {
 		return []VirtualPoolRegistration{}, nil
 	}
-	var pools []VirtualPoolRegistration
-	if err := json.Unmarshal([]byte(raw), &pools); err != nil {
+	var stored []storedVirtualPoolRegistration
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
 		return nil, fmt.Errorf("decode virtual pool registrations: %w", err)
 	}
-	if pools == nil {
-		return []VirtualPoolRegistration{}, nil
+	pools := make([]VirtualPoolRegistration, 0, len(stored))
+	for _, item := range stored {
+		pool := VirtualPoolRegistration{
+			ID: item.ID, Name: item.Name, Enabled: item.Enabled, BaseURL: item.BaseURL,
+			encryptedToken: item.WriteTokenEncrypted,
+		}
+		s.resolveVirtualPoolToken(&pool)
+		pools = append(pools, pool)
 	}
 	sort.Slice(pools, func(i, j int) bool { return pools[i].ID < pools[j].ID })
 	return pools, nil
@@ -212,6 +302,10 @@ func (s *SettingService) SaveVirtualPoolRegistrations(ctx context.Context, pools
 	if err != nil {
 		return nil, err
 	}
+	existingTokens := make(map[string]string, len(existingPools))
+	for _, existing := range existingPools {
+		existingTokens[existing.ID] = existing.encryptedToken
+	}
 	if len(existingPools) > 0 && s.virtualPoolAccountReader != nil {
 		for _, existing := range existingPools {
 			if _, stillPresent := seen[existing.ID]; stillPresent {
@@ -236,7 +330,23 @@ func (s *SettingService) SaveVirtualPoolRegistrations(ctx context.Context, pools
 		}
 	}
 
-	data, err := json.Marshal(normalized)
+	stored := make([]storedVirtualPoolRegistration, 0, len(normalized))
+	for i := range normalized {
+		pool := &normalized[i]
+		pool.encryptedToken = existingTokens[pool.ID]
+		if token := strings.TrimSpace(pool.WriteToken); token != "" {
+			if pool.encryptedToken, err = s.encryptVirtualPoolToken(token); err != nil {
+				return nil, err
+			}
+		}
+		s.resolveVirtualPoolToken(pool)
+		stored = append(stored, storedVirtualPoolRegistration{
+			ID: pool.ID, Name: pool.Name, Enabled: pool.Enabled, BaseURL: pool.BaseURL,
+			WriteTokenEncrypted: pool.encryptedToken,
+		})
+	}
+
+	data, err := json.Marshal(stored)
 	if err != nil {
 		return nil, err
 	}

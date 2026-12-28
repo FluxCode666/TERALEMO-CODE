@@ -10,6 +10,22 @@ export interface VirtualPoolRegistration {
   name: string;
   enabled: boolean;
   base_url?: string;
+  /** Input only: a non-empty value replaces the stored token; never returned. */
+  write_token?: string;
+  /** Read only: where the effective write token comes from; absent when none is set. */
+  token_source?: "pool" | "deployment" | "invalid";
+}
+
+export interface VirtualPoolCheckResult {
+  ok: boolean;
+  code: string;
+  status_code?: number;
+  latency_ms: number;
+  expected_pool_id?: string;
+  bound_accounts: number;
+  available_accounts: number;
+  events_total: number;
+  last_event_at?: string;
 }
 
 export async function getVirtualPools(): Promise<VirtualPoolRegistration[]> {
@@ -27,4 +43,13 @@ export async function saveVirtualPools(
     pools,
   );
   return data ?? [];
+}
+/** Tests the saved registration end to end without recording an event. */
+export async function testVirtualPool(
+  id: string,
+): Promise<VirtualPoolCheckResult> {
+  const { data } = await apiClient.post<VirtualPoolCheckResult>(
+    `/admin/settings/virtual-pools/${encodeURIComponent(id)}/test`,
+  );
+  return data;
 }
