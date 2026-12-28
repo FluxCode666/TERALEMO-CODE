@@ -2865,7 +2865,8 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	}
 
 	clearProbeSnapshot := upstreamBillingProbeExplicitlyDisabled(updates) || upstreamBillingProbeSnapshotClearRequested(updates)
-	durableSchedulerChange := shouldEnqueueSchedulerOutboxForExtraUpdates(updates) || clearProbeSnapshot
+	clearVirtualPoolBinding := virtualPoolBindingClearRequested(updates)
+	durableSchedulerChange := shouldEnqueueSchedulerOutboxForExtraUpdates(updates) || clearProbeSnapshot || clearVirtualPoolBinding
 	baseCtx := ctx
 	contextTx := dbent.TxFromContext(ctx)
 	client := clientFromContext(ctx, r.client)
@@ -2885,6 +2886,9 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	extraExpression := "COALESCE(extra, '{}'::jsonb) || $1::jsonb"
 	if clearProbeSnapshot {
 		extraExpression = "(" + extraExpression + ") - 'upstream_billing_probe'"
+	}
+	if clearVirtualPoolBinding {
+		extraExpression = "(" + extraExpression + ") - '" + service.VirtualPoolExtraKey + "'"
 	}
 	if service.ShouldEnsureCodexFingerprintSeedForExtraUpdates(updates) {
 		extraExpression = ensureCodexFingerprintSeedSQL(extraExpression)
@@ -3111,6 +3115,21 @@ func isSchedulerNeutralExtraKey(key string) bool {
 	return false
 }
 
+func virtualPoolBindingClearRequested(extra map[string]any) bool {
+	if extra == nil {
+		return false
+	}
+	raw, exists := extra[service.VirtualPoolExtraKey]
+	if !exists {
+		return false
+	}
+	if raw == nil {
+		return true
+	}
+	str, ok := raw.(string)
+	return ok && strings.TrimSpace(str) == ""
+}
+
 func upstreamBillingProbeExplicitlyDisabled(extra map[string]any) bool {
 	enabled, ok := extra[service.UpstreamBillingProbeEnabledExtraKey].(bool)
 	return ok && !enabled
@@ -3265,6 +3284,9 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			}
 			if ollamaCloudUsageSnapshotClearRequested(updates.Extra) {
 				extraExpression = "(" + extraExpression + ") - 'ollama_cloud_usage_snapshot'"
+			}
+			if virtualPoolBindingClearRequested(updates.Extra) {
+				extraExpression = "(" + extraExpression + ") - '" + service.VirtualPoolExtraKey + "'"
 			}
 		}
 		eligibleAccount := "platform IN (" + ollamaCloudUsagePlatformsSQL + ") AND type = 'apikey'"

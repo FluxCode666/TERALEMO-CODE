@@ -31,6 +31,28 @@ func TestLoadDefaultModelsListReadMaxBytes(t *testing.T) {
 	require.Equal(t, DefaultModelsListReadMaxBytes, cfg.Gateway.ModelsListReadMaxBytes)
 }
 
+func TestLoadVirtualPoolDefaults(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("GATEWAY_VIRTUAL_POOL_ENABLED", "")
+	t.Setenv("GATEWAY_VIRTUAL_POOL_BASE_URL", "")
+	t.Setenv("GATEWAY_VIRTUAL_POOL_WRITE_TOKEN", "")
+	t.Setenv("GATEWAY_VIRTUAL_POOL_SESSION_KEY_SECRET", "")
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.Equal(t, VirtualPoolConfig{}, cfg.Gateway.VirtualPool)
+}
+
+func TestLoadVirtualPoolFromEnvironment(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("GATEWAY_VIRTUAL_POOL_ENABLED", "true")
+	t.Setenv("GATEWAY_VIRTUAL_POOL_BASE_URL", "http://127.0.0.1:8788")
+	t.Setenv("GATEWAY_VIRTUAL_POOL_WRITE_TOKEN", "synthetic-token")
+	t.Setenv("GATEWAY_VIRTUAL_POOL_SESSION_KEY_SECRET", "synthetic-session-secret")
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.Equal(t, VirtualPoolConfig{Enabled: true, BaseURL: "http://127.0.0.1:8788", WriteToken: "synthetic-token", SessionKeySecret: "synthetic-session-secret"}, cfg.Gateway.VirtualPool)
+}
+
 func TestLoadDefaultMinOutputTokens(t *testing.T) {
 	resetViperWithJWTSecret(t)
 	cfg, err := Load()

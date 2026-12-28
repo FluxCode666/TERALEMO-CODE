@@ -526,6 +526,10 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err := ValidateUpstreamRequestIDHeaderExtra(accountExtra); err != nil {
 		return nil, err
 	}
+	accountExtra, err = NormalizeAndValidateVirtualPoolExtra(ctx, s.settingService, input.Platform, accountExtra, "")
+	if err != nil {
+		return nil, err
+	}
 
 	// 绑定分组
 	groupIDs := input.GroupIDs
@@ -637,6 +641,10 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			return nil, err
 		}
 		if err := ValidateUpstreamRequestIDHeaderExtra(normalizedExtra); err != nil {
+			return nil, err
+		}
+		normalizedExtra, err = NormalizeAndValidateVirtualPoolExtra(ctx, s.settingService, account.Platform, normalizedExtra, account.GetExtraString(VirtualPoolExtraKey))
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -989,13 +997,33 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	delete(updates, OllamaCloudUsageSnapshotExtraKey)
 	delete(updates, OpenCodeGoUsageAutoRefreshExtraKey)
 	delete(updates, OpenCodeGoUsageSnapshotExtraKey)
-	if _, exists := updates[openAILongContextBillingEnabledKey]; exists {
+	_, hasLongContext := updates[openAILongContextBillingEnabledKey]
+	rawVirtualPool, hasVirtualPool := updates[VirtualPoolExtraKey]
+	if hasLongContext || hasVirtualPool {
 		account, err := s.accountRepo.GetByID(ctx, id)
 		if err != nil {
 			return err
 		}
-		if err := ValidateOpenAILongContextBillingExtra(account.Platform, updates); err != nil {
-			return err
+		if hasLongContext {
+			if err := ValidateOpenAILongContextBillingExtra(account.Platform, updates); err != nil {
+				return err
+			}
+		}
+		if hasVirtualPool {
+			normalizedPoolID, clearBinding, err := ValidateVirtualPoolBindingValue(ctx, s.settingService, account.Platform, rawVirtualPool, account.GetExtraString(VirtualPoolExtraKey))
+			if err != nil {
+				return err
+			}
+			copied := make(map[string]any, len(updates))
+			for k, v := range updates {
+				copied[k] = v
+			}
+			if clearBinding {
+				copied[VirtualPoolExtraKey] = ""
+			} else {
+				copied[VirtualPoolExtraKey] = normalizedPoolID
+			}
+			updates = copied
 		}
 	}
 	if len(updates) == 0 {
@@ -1053,10 +1081,11 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	}
 
 	needMixedChannelCheck := input.GroupIDs != nil && !input.SkipMixedChannelCheck
+	rawVirtualPool, hasVirtualPool := input.Extra[VirtualPoolExtraKey]
 
 	// 预取所有目标账号，供凭据守卫/代理守卫/混合渠道检查共用，避免多次 DB 查询。
 	var cachedTargets []*Account
-	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil {
+	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil || hasVirtualPool {
 		loaded, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
 			return nil, err
@@ -1068,6 +1097,32 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		if account != nil {
 			targetsByID[account.ID] = account
 		}
+	}
+	if hasVirtualPool {
+		var normalizedPoolID string
+		var clearBinding bool
+		for _, accountID := range input.AccountIDs {
+			account, ok := targetsByID[accountID]
+			if !ok {
+				return nil, ErrAccountNotFound
+			}
+			normalized, shouldClear, err := ValidateVirtualPoolBindingValue(ctx, s.settingService, account.Platform, rawVirtualPool, account.GetExtraString(VirtualPoolExtraKey))
+			if err != nil {
+				return nil, err
+			}
+			normalizedPoolID = normalized
+			clearBinding = shouldClear
+		}
+		copied := make(map[string]any, len(input.Extra))
+		for k, v := range input.Extra {
+			copied[k] = v
+		}
+		if clearBinding {
+			copied[VirtualPoolExtraKey] = ""
+		} else {
+			copied[VirtualPoolExtraKey] = normalizedPoolID
+		}
+		input.Extra = copied
 	}
 	if openAISettings.any() {
 		inheritedCount, err := validateBulkOpenAISettingsTargets(input, openAISettings, targetsByID)

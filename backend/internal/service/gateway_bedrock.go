@@ -147,6 +147,9 @@ func (s *GatewayService) forwardBedrock(
 	if reqStream {
 		streamResult, err := s.handleBedrockStreamingResponse(ctx, resp, c, account, startTime, reqModel)
 		if err != nil {
+			if streamResult != nil {
+				observeVirtualPoolStreamInterruption(ctx, streamResult.usage)
+			}
 			return nil, err
 		}
 		usage = streamResult.usage
@@ -203,6 +206,7 @@ func (s *GatewayService) executeBedrockUpstream(
 		}
 
 		resp, err = s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, nil)
+		observeVirtualPoolResponse(ctx, account, resp)
 		if err != nil {
 			if resp != nil && resp.Body != nil {
 				_ = resp.Body.Close()

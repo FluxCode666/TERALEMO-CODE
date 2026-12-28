@@ -133,6 +133,7 @@ func provideCleanup(
 	openAIAutoReset *service.OpenAIQuotaAutoResetService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
+	virtualPoolReporter *service.VirtualPoolReporter,
 ) func() {
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -151,6 +152,10 @@ func provideCleanup(
 		}
 
 		parallelSteps := []cleanupStep{
+			{"VirtualPoolReporter", func() error {
+				virtualPoolReporter.Stop()
+				return nil
+			}},
 			{"PluginManager", func() error {
 				if pluginManager != nil {
 					pluginManager.Stop()

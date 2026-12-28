@@ -2266,6 +2266,14 @@
         </div>
       </div>
 
+      <!-- Anthropic: virtual pool binding (admin-only, Claude phase-1) -->
+      <div
+        v-if="account?.platform === 'anthropic'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <VirtualPoolSelect v-model="virtualPoolId" />
+      </div>
+
       <!-- Anthropic / OpenAI API Key: Web Search Emulation (hidden when global disabled) -->
       <div
         v-if="(account?.platform === 'anthropic' || account?.platform === 'openai') && account?.type === 'apikey' && webSearchGlobalEnabled"
@@ -3256,6 +3264,8 @@
 </template>
 
 <script setup lang="ts">
+import VirtualPoolSelect from '@/components/account/VirtualPoolSelect.vue'
+import { applyVirtualPoolBinding, readVirtualPoolBinding } from '@/components/account/virtualPoolBinding'
 import ImageProtocolField from './ImageProtocolField.vue'
 import VideoProtocolField from './VideoProtocolField.vue'
 import VideoPrivacyField from './VideoPrivacyField.vue'
@@ -3961,6 +3971,7 @@ const codexImageToolMode = ref<CodexImageToolMode>('inherit')
 type AnthropicAPIKeyAuthScheme = 'x_api_key' | 'authorization_bearer'
 const anthropicPassthroughEnabled = ref(false)
 const anthropicAPIKeyAuthScheme = ref<AnthropicAPIKeyAuthScheme>('x_api_key')
+const virtualPoolId = ref('')
 const webSearchEmulationMode = ref('default')
 const webSearchGlobalEnabled = ref(false)
 const {
@@ -4426,6 +4437,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 	mixedScheduling.value = extra?.mixed_scheduling === true
 	allowOverages.value = extra?.allow_overages === true
 	upstreamRequestIdHeader.value = readUpstreamRequestIdHeader(extra)
+	virtualPoolId.value = readVirtualPoolBinding(extra)
 	openAIImagesUrlToB64JsonEnabled.value = extra?.images_url_to_b64_json === true
 	autoPause5hThreshold.value = typeof extra?.auto_pause_5h_threshold === 'number' ? extra.auto_pause_5h_threshold * 100 : null
 	autoPause7dThreshold.value = typeof extra?.auto_pause_7d_threshold === 'number' ? extra.auto_pause_7d_threshold * 100 : null
@@ -6235,6 +6247,12 @@ const handleSubmit = async () => {
         delete newExtra.upstream_request_id_header
       }
       updatePayload.extra = newExtra
+    }
+
+    // Claude phase-1: virtual pool binding; empty selection removes the key.
+    if (props.account.platform === 'anthropic') {
+      const currentExtra = (updatePayload.extra as Record<string, unknown>) || (props.account.extra as Record<string, unknown>) || {}
+      updatePayload.extra = applyVirtualPoolBinding(currentExtra, virtualPoolId.value)
     }
 
     const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {

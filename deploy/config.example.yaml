@@ -223,6 +223,21 @@ security:
 # 网关配置
 # =============================================================================
 gateway:
+  # Claude 原生 /v1/messages 模拟用量旁路，不参与真实转发或计费。
+  # 支持在管理员系统配置页动态注册/启停虚拟号池并热更新（无已启用池时默认不生效）；
+  # 还需在 Anthropic 账户绑定已启用的虚拟号池（extra.virtual_pool_id）才会上报。
+  virtual_pool:
+    enabled: false
+    # 默认号池地址（管理员在系统配置页未单独填写池 base_url 时回落到此地址）。
+    base_url: "http://127.0.0.1:8788"
+    # 仅使用号池写入令牌；建议通过 GATEWAY_VIRTUAL_POOL_WRITE_TOKEN 注入。
+    # 配置写入令牌后，即使 enabled 为 false，也可在管理员系统配置页热启用并立即生效。
+    write_token: ""
+    # 每个发送实例使用独立稳定的随机密钥，勿复用写入令牌。
+    # 通过 GATEWAY_VIRTUAL_POOL_SESSION_KEY_SECRET 注入可跨 sub2api 重启保持粘性；留空则使用进程级随机密钥。
+    session_key_secret: ""
+  # 256 条内存队列满时丢弃，单次超时 2 秒，最多投递 3 次；重启可能丢失待投递事件。
+  # 会话键按发送实例及 API Key 隔离；池服务自身的重启不影响已存绑定。
   # Minimum max_output_tokens when converting Chat Completions or Anthropic requests to Responses (minimum 16, default 128)
   # Chat Completions 或 Anthropic 请求转换为 Responses 时的最小 max_output_tokens（最小 16，默认 128）
   min_output_tokens: 128
