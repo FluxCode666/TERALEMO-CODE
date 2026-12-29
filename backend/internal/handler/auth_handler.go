@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
@@ -448,6 +449,8 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	type UserResponse struct {
 		userProfileResponse
 		RunMode string `json:"run_mode"`
+		// CustomMenuItems 仅含指定给当前用户的受限菜单；公开菜单走公开设置，管理员走管理端设置。
+		CustomMenuItems []dto.CustomMenuItem `json:"custom_menu_items,omitempty"`
 	}
 
 	runMode := config.RunModeStandard
@@ -466,9 +469,14 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
+	var menuItems []dto.CustomMenuItem
+	if h.settingSvc != nil && user.Role != service.RoleAdmin {
+		menuItems = dto.ParseSelectedUserMenuItems(h.settingSvc.GetCustomMenuItemsRaw(c.Request.Context()), user.ID)
+	}
 	response.Success(c, UserResponse{
 		userProfileResponse: profile,
 		RunMode:             runMode,
+		CustomMenuItems:     menuItems,
 	})
 }
 

@@ -8,6 +8,7 @@ const {
   listUsers,
   toggleStatus,
   deleteUser,
+  resetTotp,
   showError,
   showSuccess,
   getAllGroups,
@@ -18,6 +19,7 @@ const {
   listUsers: vi.fn(),
   toggleStatus: vi.fn(),
   deleteUser: vi.fn(),
+  resetTotp: vi.fn(),
   showError: vi.fn(),
   showSuccess: vi.fn(),
   getAllGroups: vi.fn(),
@@ -31,7 +33,8 @@ vi.mock('@/api/admin', () => ({
     users: {
       list: listUsers,
       toggleStatus,
-      delete: deleteUser
+      delete: deleteUser,
+      resetTotp
     },
     groups: {
       getAll: getAllGroups
@@ -51,6 +54,10 @@ vi.mock('@/stores/app', () => ({
     showError,
     showSuccess
   })
+}))
+
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ user: { id: 1 } })
 }))
 
 vi.mock('vue-i18n', async () => {
@@ -162,6 +169,13 @@ const mountBulkDeleteView = () => mount(UsersView, {
       UserBalanceModal: true,
       UserBalanceHistoryModal: true,
       GroupReplaceModal: true,
+      TotpStepUpDialog: {
+        props: ['controller'],
+        template: `<div v-if="controller.visible.value" data-test="step-up">
+          <button data-test="step-up-verify" @click="controller.onVerified()">verify</button>
+          <button data-test="step-up-cancel" @click="controller.onCancel()">cancel</button>
+        </div>`
+      },
       Icon: true,
       Teleport: true
     }
@@ -185,6 +199,7 @@ describe('admin UsersView', () => {
     listUsers.mockReset()
     toggleStatus.mockReset()
     deleteUser.mockReset()
+    resetTotp.mockReset()
     showError.mockReset()
     showSuccess.mockReset()
     getAllGroups.mockReset()
@@ -628,5 +643,67 @@ describe('admin UsersView', () => {
     expect(wrapper.get('[data-test="hide-enterprise-employees"]').attributes('aria-checked')).toBe('false')
     expect(listUsers.mock.calls[0][2].hide_enterprise_employees).toBeUndefined()
     wrapper.unmount()
+  })
+
+  describe('reset 2FA', () => {
+    const openMenu = async (user: AdminUser) => {
+      listUsers.mockResolvedValue({ items: [user], total: 1, page: 1, page_size: 20, pages: 1 })
+      const wrapper = mountBulkDeleteView()
+      await flushPromises()
+      await wrapper.get(`[data-test="actions-${user.id}"] .action-menu-trigger`).trigger('click')
+      return wrapper
+    }
+
+    it('is offered only for other users with 2FA enabled', async () => {
+      for (const [user, visible] of [
+        [createAdminUser({ totp_enabled: true }), true],
+        [createAdminUser({ totp_enabled: false }), false],
+        [createAdminUser({ id: 1, totp_enabled: true }), false]
+      ] as const) {
+        const wrapper = await openMenu(user)
+        expect(wrapper.find('[data-test="reset-totp"]').exists()).toBe(visible)
+        wrapper.unmount()
+      }
+    })
+
+    it('confirms, asks for step-up verification, then retries and reloads', async () => {
+      resetTotp.mockRejectedValueOnce({ status: 403, code: 'STEP_UP_REQUIRED' }).mockResolvedValueOnce({ message: 'ok' })
+      const wrapper = await openMenu(createAdminUser({ totp_enabled: true }))
+      await wrapper.get('[data-test="reset-totp"]').trigger('click')
+      expect(resetTotp).not.toHaveBeenCalled()
+
+      await wrapper.get('[data-test="confirm-delete"]').trigger('click')
+      await flushPromises()
+      expect(showSuccess).not.toHaveBeenCalled()
+      const loads = listUsers.mock.calls.length
+
+      await wrapper.get('[data-test="step-up-verify"]').trigger('click')
+      await flushPromises()
+      expect(resetTotp.mock.calls).toEqual([[42], [42]])
+      expect(showSuccess).toHaveBeenCalledWith('admin.users.resetTotpSuccess')
+      expect(listUsers.mock.calls.length).toBe(loads + 1)
+      wrapper.unmount()
+    })
+
+    it('stays silent when step-up is cancelled and reports other failures', async () => {
+      resetTotp.mockRejectedValueOnce({ status: 403, code: 'STEP_UP_REQUIRED' })
+      const wrapper = await openMenu(createAdminUser({ totp_enabled: true }))
+      await wrapper.get('[data-test="reset-totp"]').trigger('click')
+      await wrapper.get('[data-test="confirm-delete"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-test="step-up-cancel"]').trigger('click')
+      await flushPromises()
+      expect(resetTotp).toHaveBeenCalledTimes(1)
+      expect(showError).not.toHaveBeenCalled()
+
+      resetTotp.mockRejectedValueOnce({ status: 500, message: 'boom' })
+      await wrapper.get('[data-test="actions-42"] .action-menu-trigger').trigger('click')
+      await wrapper.get('[data-test="reset-totp"]').trigger('click')
+      await wrapper.get('[data-test="confirm-delete"]').trigger('click')
+      await flushPromises()
+      expect(showError).toHaveBeenCalledWith('boom')
+      expect(showSuccess).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
   })
 })

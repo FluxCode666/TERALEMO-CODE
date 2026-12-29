@@ -119,6 +119,8 @@ export interface AdminUser extends Omit<User, 'enterprise'> {
   // 为 true 时该用户仅可使用 allowed_groups 中列出的公开分组。
   // 管理侧权限开关，普通用户接口不返回。
   restrict_public_groups?: boolean
+  // 是否已绑定 2FA，据此显示重置入口
+  totp_enabled?: boolean
   // 当前并发数（仅管理员列表接口返回）
   current_concurrency?: number
 }
@@ -201,7 +203,10 @@ export interface CustomMenuItem {
   url: string
   page_slug?: string
   hide_open_button?: boolean
-  visibility: 'user' | 'admin'
+  // selected_users：仅 allowed_user_ids 中的用户与管理员可见
+  visibility: 'user' | 'admin' | 'selected_users'
+  // 仅管理端设置接口返回
+  allowed_user_ids?: number[]
   sort_order: number
 }
 
@@ -309,6 +314,8 @@ export interface AuthResponse {
 
 export interface CurrentUserResponse extends User {
   run_mode?: 'standard' | 'simple'
+  // 指定给当前用户的受限菜单（管理员不返回，走管理端设置）
+  custom_menu_items?: CustomMenuItem[]
 }
 
 // ==================== Subscription Types ====================

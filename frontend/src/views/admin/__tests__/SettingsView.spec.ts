@@ -7,6 +7,7 @@ import enSettings from "@/i18n/locales/en/admin/settings";
 import zhCommon from "@/i18n/locales/zh/common";
 import zhSettings from "@/i18n/locales/zh/admin/settings";
 import SettingsView from "../SettingsView.vue";
+import OpenAIFastPolicyUserSelector from "../settings/OpenAIFastPolicyUserSelector.vue";
 
 const {
   getSettings,
@@ -763,6 +764,36 @@ describe("admin SettingsView payment visible method controls", () => {
       custom_menu_items: [
         { ...menuItems[0], hide_open_button: true },
         { ...menuItems[1], hide_open_button: false },
+      ],
+    }));
+    wrapper.unmount();
+  });
+
+  it("limits a custom menu to selected users and requires at least one", async () => {
+    const menuItem = { id: "docs", label: "Docs", url: "https://example.com/docs", icon_svg: "", visibility: "selected_users", sort_order: 0 };
+    getSettings.mockResolvedValue({
+      ...baseSettingsResponse,
+      custom_menu_items: [menuItem, { ...menuItem, id: "all", visibility: "user", sort_order: 1 }],
+    });
+    updateSettings.mockClear();
+    showError.mockClear();
+    const wrapper = mountView();
+    await flushPromises();
+
+    const pickers = wrapper.findAll('[data-testid="custom-menu-allowed-users"]');
+    expect(pickers).toHaveLength(1);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalled();
+
+    pickers[0].getComponent(OpenAIFastPolicyUserSelector).vm.$emit("update:modelValue", [7, 8]);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      custom_menu_items: [
+        { ...menuItem, allowed_user_ids: [7, 8] },
+        expect.objectContaining({ id: "all", visibility: "user" }),
       ],
     }));
     wrapper.unmount();

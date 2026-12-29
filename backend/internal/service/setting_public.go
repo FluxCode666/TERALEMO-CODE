@@ -755,7 +755,7 @@ func filterUserVisibleMenuItems(raw string) json.RawMessage {
 
 	var filtered []json.RawMessage
 	for i, item := range items {
-		if item.Visibility != "admin" {
+		if IsPublicCustomMenuVisibility(item.Visibility) {
 			filtered = append(filtered, fullItems[i])
 		}
 	}

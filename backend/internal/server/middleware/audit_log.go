@@ -135,6 +135,7 @@ var auditActionOverrides = map[string]string{
 	"POST /api/v1/user/creation/uploads":                      "user.creation.upload",
 	"POST /api/v1/user/creation/tasks":                        "user.creation.submit",
 	"POST /api/v1/admin/audit-logs/clear":                     service.AuditActionAuditLogClear,
+	"POST /api/v1/admin/users/:id/totp/reset":                 "admin.users.totp.reset",
 	"POST /api/v1/admin/accounts/data":                        "admin.accounts.import",
 	"POST /api/v1/admin/backups":                              "admin.backups.create",
 	"POST /api/v1/admin/backups/:id/restore":                  "admin.backups.restore",

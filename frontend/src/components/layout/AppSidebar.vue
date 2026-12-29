@@ -889,15 +889,17 @@ const personalNavItems = computed((): NavItem[] => finalizeNav(buildSelfNavItems
 
 // Custom menu items filtered by visibility
 const customMenuItemsForUser = computed(() => {
-  const items = appStore.cachedPublicSettings?.custom_menu_items ?? []
-  return items
+  const publicItems = appStore.cachedPublicSettings?.custom_menu_items ?? []
+  return publicItems
     .filter((item) => item.visibility === 'user')
+    // 服务端只下发当前用户有权查看的受限菜单；管理员不走这里，见 customMenuItemsForAdmin
+    .concat(authStore.restrictedMenuItems ?? [])
     .sort((a, b) => a.sort_order - b.sort_order)
 })
 
 const customMenuItemsForAdmin = computed(() => {
   return adminSettingsStore.customMenuItems
-    .filter((item) => item.visibility === 'admin')
+    .filter((item) => item.visibility !== 'user')
     .sort((a, b) => a.sort_order - b.sort_order)
 })
 

@@ -24,6 +24,7 @@ const adminSettingsStore = useAdminSettingsStore()
 function updateDocumentTitle() {
   const customMenuItems = [
     ...(appStore.cachedPublicSettings?.custom_menu_items ?? []),
+    ...(authStore.restrictedMenuItems ?? []),
     ...(authStore.isAdmin ? adminSettingsStore.customMenuItems : []),
   ]
   document.title = resolveRouteDocumentTitle(route, appStore.siteName, customMenuItems, {
@@ -53,6 +54,7 @@ watch(
     () => appStore.cachedPublicSettings?.payment_balance_disabled,
     () => authStore.isAdmin,
     () => adminSettingsStore.customMenuItems,
+    () => authStore.restrictedMenuItems,
   ],
   updateDocumentTitle,
   { deep: true }
@@ -103,6 +105,13 @@ watch(
       // subscription feature is switched off; see the flag watcher below)
       if (subscriptionFeatureEnabled.value) {
         startSubscriptionSync()
+      }
+
+      // 登录响应不含指定给该用户的受限菜单，登录后补拉一次（刷新页面时 checkAuth 已会拉取）
+      if (oldValue === false) {
+        authStore.refreshUser().catch((error) => {
+          console.error('Failed to load restricted menu items:', error)
+        })
       }
 
       // Announcements: new login vs page refresh restore

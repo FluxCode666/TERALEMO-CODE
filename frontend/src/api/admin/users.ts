@@ -169,6 +169,16 @@ export async function deleteUser(id: number): Promise<{ message: string }> {
 }
 
 /**
+ * Clear a user's TOTP binding and revoke all of their console sessions.
+ * Always requires a recent step-up verification by the acting admin.
+ * @param id - User ID
+ */
+export async function resetTotp(id: number): Promise<{ message: string }> {
+  const { data } = await apiClient.post<{ message: string }>(`/admin/users/${id}/totp/reset`)
+  return data
+}
+
+/**
  * Update user balance
  * @param id - User ID
  * @param balance - New balance
@@ -414,6 +424,7 @@ export const usersAPI = {
   create,
   update,
   delete: deleteUser,
+  resetTotp,
   updateBalance,
   updateConcurrency,
   batchUpdateLimits,

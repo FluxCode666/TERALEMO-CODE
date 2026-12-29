@@ -2,7 +2,7 @@
   <AppLayout>
     <div class="custom-page-layout">
       <div class="card flex-1 min-h-0 overflow-hidden">
-        <div v-if="loading" class="flex h-full items-center justify-center py-12">
+        <div v-if="loading || resolvingMenu" class="flex h-full items-center justify-center py-12">
           <div
             class="h-8 w-8 animate-spin rounded-full border-2 border-primary-500 border-t-transparent"
           ></div>
@@ -153,6 +153,7 @@ const authStore = useAuthStore()
 const adminSettingsStore = useAdminSettingsStore()
 
 const loading = ref(false)
+const resolvingMenu = ref(false)
 const pageTheme = ref<'light' | 'dark'>('light')
 const renderedHtml = ref('')
 const markdownContainer = ref<HTMLElement | null>(null)
@@ -223,7 +224,10 @@ const menuItemId = computed(() => route.params.id as string)
 
 const menuItem = computed(() => {
   const id = menuItemId.value
-  const publicItems = appStore.cachedPublicSettings?.custom_menu_items ?? []
+  const publicItems = [
+    ...(appStore.cachedPublicSettings?.custom_menu_items ?? []),
+    ...(authStore.restrictedMenuItems ?? []),
+  ]
   const found = publicItems.find((item) => item.id === id) ?? null
   if (found) return found
   if (authStore.isAdmin) {
@@ -434,12 +438,25 @@ onMounted(async () => {
     })
   }
 
-  if (appStore.publicSettingsLoaded) return
-  loading.value = true
-  try {
-    await appStore.fetchPublicSettings()
-  } finally {
-    loading.value = false
+  if (!appStore.publicSettingsLoaded) {
+    loading.value = true
+    try {
+      await appStore.fetchPublicSettings()
+    } finally {
+      loading.value = false
+    }
+  }
+
+  // 直接打开或刷新受限菜单页时，权限数据随用户信息异步到达，先等它再判断“页面不存在”。
+  if (!menuItem.value && !authStore.isAdmin) {
+    resolvingMenu.value = true
+    try {
+      await authStore.refreshUser()
+    } catch {
+      // 拉取失败时按无权限处理
+    } finally {
+      resolvingMenu.value = false
+    }
   }
 })
 

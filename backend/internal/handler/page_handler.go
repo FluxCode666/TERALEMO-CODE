@@ -201,24 +201,30 @@ func isPathWithinBase(path, base string) bool {
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// findSlugVisibility looks up the slug in custom_menu_items and returns (visibility, found).
-func (h *PageHandler) findSlugVisibility(c *gin.Context, slug string) (string, bool) {
+// pageMenuAccess is the access-control part of a custom menu item bound to a page.
+type pageMenuAccess struct {
+	URL            string  `json:"url"`
+	PageSlug       string  `json:"page_slug"`
+	Visibility     string  `json:"visibility"`
+	AllowedUserIDs []int64 `json:"allowed_user_ids"`
+}
+
+// slugAllowed reports whether any custom menu item bound to slug satisfies allow.
+// The same page may be bound to several items with different audiences, so one
+// matching item is enough. Unconfigured slugs are never allowed.
+func (h *PageHandler) slugAllowed(c *gin.Context, slug string, allow func(pageMenuAccess) bool) bool {
 	if h.settingService == nil {
-		return "", false
+		return false
 	}
 
 	raw := h.settingService.GetCustomMenuItemsRaw(c.Request.Context())
 	if raw == "" || raw == "[]" {
-		return "", false
+		return false
 	}
 
-	var items []struct {
-		URL        string `json:"url"`
-		PageSlug   string `json:"page_slug"`
-		Visibility string `json:"visibility"`
-	}
+	var items []pageMenuAccess
 	if err := json.Unmarshal([]byte(raw), &items); err != nil {
-		return "", false
+		return false
 	}
 
 	for _, item := range items {
@@ -226,35 +232,29 @@ func (h *PageHandler) findSlugVisibility(c *gin.Context, slug string) (string, b
 		if itemSlug == "" && strings.HasPrefix(item.URL, "md:") {
 			itemSlug = strings.TrimPrefix(item.URL, "md:")
 		}
-		if itemSlug == slug {
-			return item.Visibility, true
+		if itemSlug == slug && allow(item) {
+			return true
 		}
 	}
-	return "", false
+	return false
 }
 
 // checkSlugVisibility verifies the slug is configured in custom_menu_items
 // and the authenticated user has permission to view it.
 func (h *PageHandler) checkSlugVisibility(c *gin.Context, slug string) bool {
-	visibility, found := h.findSlugVisibility(c, slug)
-	if !found {
-		return false
-	}
-	if visibility == "admin" {
-		role, _ := middleware2.GetUserRoleFromContext(c)
-		return role == "admin"
-	}
-	return true
+	role, _ := middleware2.GetUserRoleFromContext(c)
+	subject, _ := middleware2.GetAuthSubjectFromContext(c)
+	return h.slugAllowed(c, slug, func(item pageMenuAccess) bool {
+		return service.CanViewCustomMenuItem(item.Visibility, item.AllowedUserIDs, subject.UserID, role == service.RoleAdmin)
+	})
 }
 
 // checkImageSlugVisibility checks visibility for image requests (no JWT available).
-// Only allows user-visible pages; admin-only pages are blocked.
+// Only pages visible to everyone are served; restricted pages are blocked.
 func (h *PageHandler) checkImageSlugVisibility(c *gin.Context, slug string) bool {
-	visibility, found := h.findSlugVisibility(c, slug)
-	if !found {
-		return false
-	}
-	return visibility != "admin"
+	return h.slugAllowed(c, slug, func(item pageMenuAccess) bool {
+		return service.IsPublicCustomMenuVisibility(item.Visibility)
+	})
 }
 
 // RegisterPageRoutes registers page routes on a router group.
