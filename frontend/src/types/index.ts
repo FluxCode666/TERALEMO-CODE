@@ -119,6 +119,8 @@ export interface AdminUser extends Omit<User, 'enterprise'> {
   // 为 true 时该用户仅可使用 allowed_groups 中列出的公开分组。
   // 管理侧权限开关，普通用户接口不返回。
   restrict_public_groups?: boolean
+  // 是否已绑定 2FA，据此显示重置入口
+  totp_enabled?: boolean
   // 当前并发数（仅管理员列表接口返回）
   current_concurrency?: number
 }

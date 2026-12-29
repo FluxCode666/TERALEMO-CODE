@@ -23,6 +23,7 @@ var (
 	ErrTotpTooManyAttempts = infraerrors.TooManyRequests("TOTP_TOO_MANY_ATTEMPTS", "too many verification attempts, please try again later")
 	ErrVerifyCodeRequired  = infraerrors.BadRequest("VERIFY_CODE_REQUIRED", "email verification code is required")
 	ErrPasswordRequired    = infraerrors.BadRequest("PASSWORD_REQUIRED", "password is required")
+	ErrTotpResetSelf       = infraerrors.BadRequest("TOTP_RESET_SELF", "administrators cannot reset their own two-factor authentication; rebind it in the profile page instead")
 )
 
 // TotpCache defines cache operations for TOTP service
@@ -379,6 +380,46 @@ func (s *TotpService) Disable(ctx context.Context, userID int64, emailCode, pass
 		return fmt.Errorf("disable totp: %w", err)
 	}
 
+	return nil
+}
+
+// UserSessionRevoker 撤销用户的全部控制台会话（由 AuthService 实现）。
+type UserSessionRevoker interface {
+	RevokeAllUserTokens(ctx context.Context, userID int64) error
+}
+
+// ResetByAdmin 由管理员清除目标用户的 2FA，供丢失认证器且无法登录的用户重新绑定。
+// 不受强制 2FA 限制：强制策略开启时，用户下次登录会被要求先重新绑定。
+// 调用方负责校验操作者的管理员身份与 step-up 2FA。
+//
+// 先撤销会话再清除 2FA：任一步失败都会保留 2FA，管理员可以直接重试，
+// 不会出现 2FA 已清除而旧会话仍然有效的状态。
+func (s *TotpService) ResetByAdmin(ctx context.Context, actorID, targetID int64, sessions UserSessionRevoker) error {
+	if actorID == targetID {
+		return ErrTotpResetSelf
+	}
+	if sessions == nil {
+		return infraerrors.InternalServer("TOTP_RESET_UNAVAILABLE", "session revocation is unavailable")
+	}
+
+	user, err := s.userRepo.GetByID(ctx, targetID)
+	if err != nil {
+		return fmt.Errorf("get user: %w", err)
+	}
+	if !user.TotpEnabled {
+		return ErrTotpNotSetup
+	}
+
+	if err := sessions.RevokeAllUserTokens(ctx, targetID); err != nil {
+		return fmt.Errorf("revoke user sessions: %w", err)
+	}
+	if err := s.userRepo.DisableTotp(ctx, targetID); err != nil {
+		return fmt.Errorf("disable totp: %w", err)
+	}
+
+	// 清理未完成的绑定会话与验证码错误计数，避免影响用户重新绑定。
+	_ = s.cache.DeleteSetupSession(ctx, targetID)
+	_ = s.cache.ClearVerifyAttempts(ctx, targetID)
 	return nil
 }
 
