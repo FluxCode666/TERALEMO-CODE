@@ -11,7 +11,8 @@ import type {
   LoginRequest,
   RegisterRequest,
   AuthResponse,
-  ActionCaptchaRequestProof
+  ActionCaptchaRequestProof,
+  CustomMenuItem
 } from '@/types'
 
 const AUTH_TOKEN_KEY = 'auth_token'
@@ -78,6 +79,8 @@ export const useAuthStore = defineStore('auth', () => {
   // ==================== State ====================
 
   const user = ref<User | null>(null)
+  // 指定给当前用户的受限自定义菜单，只存内存；公开菜单在 appStore，管理员的在 adminSettingsStore
+  const restrictedMenuItems = ref<CustomMenuItem[]>([])
   const userLoadedAt = ref(0)
   let authSessionVersion = 0
   let userRefresh: { version: number; promise: Promise<User> } | null = null
@@ -302,6 +305,7 @@ export const useAuthStore = defineStore('auth', () => {
    */
   function setAuthFromResponse(response: AuthResponse): void {
     authSessionVersion++
+    restrictedMenuItems.value = []
     // Store token and user
     token.value = response.access_token
 
@@ -369,6 +373,7 @@ export const useAuthStore = defineStore('auth', () => {
     stopTokenRefresh()
     token.value = null
     user.value = null
+    restrictedMenuItems.value = []
     userLoadedAt.value = 0
 
     token.value = newToken
@@ -464,8 +469,9 @@ export const useAuthStore = defineStore('auth', () => {
       if (response.data.run_mode) {
         runMode.value = response.data.run_mode
       }
-      const { run_mode: _run_mode, ...userData } = response.data
+      const { run_mode: _run_mode, custom_menu_items, ...userData } = response.data
       user.value = userData
+      restrictedMenuItems.value = custom_menu_items ?? []
       userLoadedAt.value = Date.now()
 
       // Update localStorage
@@ -496,6 +502,7 @@ export const useAuthStore = defineStore('auth', () => {
     refreshTokenValue.value = null
     tokenExpiresAt.value = null
     user.value = null
+    restrictedMenuItems.value = []
     userLoadedAt.value = 0
     localStorage.removeItem(AUTH_TOKEN_KEY)
     localStorage.removeItem(AUTH_USER_KEY)
@@ -516,6 +523,7 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     // State
     user,
+    restrictedMenuItems,
     userLoadedAt: readonly(userLoadedAt),
     token,
     runMode: readonly(runMode),

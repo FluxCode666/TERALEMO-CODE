@@ -203,7 +203,10 @@ export interface CustomMenuItem {
   url: string
   page_slug?: string
   hide_open_button?: boolean
-  visibility: 'user' | 'admin'
+  // selected_users：仅 allowed_user_ids 中的用户与管理员可见
+  visibility: 'user' | 'admin' | 'selected_users'
+  // 仅管理端设置接口返回
+  allowed_user_ids?: number[]
   sort_order: number
 }
 
@@ -311,6 +314,8 @@ export interface AuthResponse {
 
 export interface CurrentUserResponse extends User {
   run_mode?: 'standard' | 'simple'
+  // 指定给当前用户的受限菜单（管理员不返回，走管理端设置）
+  custom_menu_items?: CustomMenuItem[]
 }
 
 // ==================== Subscription Types ====================

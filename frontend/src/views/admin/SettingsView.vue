@@ -6881,10 +6881,33 @@
                       <option value="user">
                         {{ t("admin.settings.customMenu.visibilityUser") }}
                       </option>
+                      <option value="selected_users">
+                        {{ t("admin.settings.customMenu.visibilitySelectedUsers") }}
+                      </option>
                       <option value="admin">
                         {{ t("admin.settings.customMenu.visibilityAdmin") }}
                       </option>
                     </select>
+                  </div>
+
+                  <!-- Allowed users (selected_users only) -->
+                  <div
+                    v-if="item.visibility === 'selected_users'"
+                    class="sm:col-span-2"
+                    data-testid="custom-menu-allowed-users"
+                  >
+                    <label
+                      class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400"
+                    >
+                      {{ t("admin.settings.customMenu.allowedUsers") }}
+                    </label>
+                    <OpenAIFastPolicyUserSelector
+                      :model-value="item.allowed_user_ids || []"
+                      @update:model-value="item.allowed_user_ids = $event"
+                    />
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.customMenu.allowedUsersHint") }}
+                    </p>
                   </div>
 
                   <!-- URL (full width) -->
@@ -9918,7 +9941,8 @@ const form = reactive<SettingsForm>({
     label: string;
     icon_svg: string;
     url: string;
-    visibility: "user" | "admin";
+    visibility: "user" | "admin" | "selected_users";
+    allowed_user_ids?: number[];
     sort_order: number;
     hide_open_button?: boolean;
   }>,
@@ -11428,6 +11452,19 @@ async function saveSettings() {
 
     form.table_default_page_size = normalizedTableDefaultPageSize;
     form.table_page_size_options = normalizedTablePageSizeOptions;
+
+    const menuWithoutUsers = form.custom_menu_items.findIndex(
+      (item) =>
+        item.visibility === "selected_users" && !item.allowed_user_ids?.length,
+    );
+    if (menuWithoutUsers >= 0) {
+      appStore.showError(
+        t("admin.settings.customMenu.allowedUsersRequired", {
+          n: menuWithoutUsers + 1,
+        }),
+      );
+      return;
+    }
 
     const normalizedLoginAgreementDocuments =
       normalizeLoginAgreementDocumentsForSave();

@@ -371,6 +371,28 @@ describe('useAuthStore', () => {
       expect(JSON.parse(localStorage.getItem('auth_user')!)).toEqual(updatedUser)
     })
 
+    it('受限菜单只存内存，收回权限或退出后清空', async () => {
+      mockLogin.mockResolvedValue(fakeAuthResponse)
+      const store = useAuthStore()
+      await store.login({ email: 'test@example.com', password: '123456' })
+      const menuItem = { id: 'vip', label: 'VIP', url: 'https://example.com', visibility: 'selected_users' }
+
+      mockGetCurrentUser.mockResolvedValue({ data: { ...fakeUser, custom_menu_items: [menuItem] } })
+      await store.refreshUser()
+      expect(store.restrictedMenuItems).toEqual([menuItem])
+      expect(store.user).toEqual(fakeUser)
+      expect(localStorage.getItem('auth_user')).not.toContain('custom_menu_items')
+
+      mockGetCurrentUser.mockResolvedValue({ data: fakeUser })
+      await store.refreshUser()
+      expect(store.restrictedMenuItems).toEqual([])
+
+      mockGetCurrentUser.mockResolvedValue({ data: { ...fakeUser, custom_menu_items: [menuItem] } })
+      await store.refreshUser()
+      await store.logout()
+      expect(store.restrictedMenuItems).toEqual([])
+    })
+
     it('未认证时抛出错误', async () => {
       const store = useAuthStore()
       await expect(store.refreshUser()).rejects.toThrow('Not authenticated')

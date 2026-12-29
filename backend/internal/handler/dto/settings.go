@@ -14,9 +14,11 @@ type CustomMenuItem struct {
 	IconSVG        string `json:"icon_svg"`
 	URL            string `json:"url"`
 	PageSlug       string `json:"page_slug,omitempty"`
-	Visibility     string `json:"visibility"` // "user" or "admin"
+	Visibility     string `json:"visibility"` // "user", "admin" or "selected_users"
 	SortOrder      int    `json:"sort_order"`
 	HideOpenButton bool   `json:"hide_open_button,omitempty"`
+	// AllowedUserIDs 仅在 visibility 为 selected_users 时有效，只下发给管理端。
+	AllowedUserIDs []int64 `json:"allowed_user_ids,omitempty"`
 }
 
 // CustomEndpoint represents an admin-configured API endpoint for quick copy.
@@ -612,16 +614,31 @@ func ParseCustomMenuItems(raw string) []CustomMenuItem {
 	return items
 }
 
-// ParseUserVisibleMenuItems parses custom menu items and filters out admin-only entries.
+// ParseUserVisibleMenuItems parses custom menu items and keeps only entries visible to everyone.
 func ParseUserVisibleMenuItems(raw string) []CustomMenuItem {
 	items := ParseCustomMenuItems(raw)
 	filtered := make([]CustomMenuItem, 0, len(items))
 	for _, item := range items {
-		if item.Visibility != "admin" {
+		if service.IsPublicCustomMenuVisibility(item.Visibility) {
+			item.AllowedUserIDs = nil
 			filtered = append(filtered, item)
 		}
 	}
 	return filtered
+}
+
+// ParseSelectedUserMenuItems returns the selected_users entries granted to userID.
+// The allowlist itself is stripped so users cannot see who else has access.
+func ParseSelectedUserMenuItems(raw string, userID int64) []CustomMenuItem {
+	granted := make([]CustomMenuItem, 0)
+	for _, item := range ParseCustomMenuItems(raw) {
+		if item.Visibility == service.CustomMenuVisibilitySelectedUsers &&
+			service.CanViewCustomMenuItem(item.Visibility, item.AllowedUserIDs, userID, false) {
+			item.AllowedUserIDs = nil
+			granted = append(granted, item)
+		}
+	}
+	return granted
 }
 
 // ParseCustomEndpoints parses a JSON string into a slice of CustomEndpoint.

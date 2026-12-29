@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -1292,6 +1293,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		maxMenuItemURLLen     = 2048
 		maxMenuItemIconSVGLen = 10 * 1024 // 10KB
 		maxMenuItemIDLen      = 32
+		maxMenuItemUserIDs    = 500
 	)
 
 	customMenuJSON := previousSettings.CustomMenuItems
@@ -1332,8 +1334,29 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 					return
 				}
 			}
-			if item.Visibility != "user" && item.Visibility != "admin" {
-				response.BadRequest(c, "Custom menu item visibility must be 'user' or 'admin'")
+			switch item.Visibility {
+			case service.CustomMenuVisibilityUser, service.CustomMenuVisibilityAdmin:
+				// 名单只对 selected_users 有意义，切回其他范围时清除，避免残留。
+				items[i].AllowedUserIDs = nil
+			case service.CustomMenuVisibilitySelectedUsers:
+				userIDs := slices.Clone(item.AllowedUserIDs)
+				slices.Sort(userIDs)
+				userIDs = slices.Compact(userIDs)
+				if len(userIDs) == 0 {
+					response.BadRequest(c, "Select at least one user for a custom menu item limited to selected users")
+					return
+				}
+				if len(userIDs) > maxMenuItemUserIDs {
+					response.BadRequest(c, "Too many users selected for a custom menu item (max 500)")
+					return
+				}
+				if userIDs[0] <= 0 {
+					response.BadRequest(c, "Custom menu item contains an invalid user ID")
+					return
+				}
+				items[i].AllowedUserIDs = userIDs
+			default:
+				response.BadRequest(c, "Custom menu item visibility must be 'user', 'admin' or 'selected_users'")
 				return
 			}
 			if len(item.IconSVG) > maxMenuItemIconSVGLen {
