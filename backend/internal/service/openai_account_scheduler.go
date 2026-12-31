@@ -2523,6 +2523,13 @@ func (s *OpenAIGatewayService) ReportOpenAIAccountScheduleResult(account *Accoun
 	if account == nil {
 		return false
 	}
+	if account.Platform == PlatformOpenAI && !success && len(observedErr) > 0 {
+		var encrypted *openAIEncryptedContentRequestError
+		var failover *UpstreamFailoverError
+		if errors.As(observedErr[0], &encrypted) || (errors.As(observedErr[0], &failover) && failover.Reason == openAIEncryptedContentReason) {
+			return false
+		}
+	}
 	if account.Platform == PlatformImage && !success && len(observedErr) > 0 {
 		var inputErr *imagecompat.Error
 		if errors.As(observedErr[0], &inputErr) && inputErr.HTTPStatus == http.StatusBadRequest && !inputErr.Retryable {

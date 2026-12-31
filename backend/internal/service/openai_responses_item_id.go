@@ -55,7 +55,7 @@ func shouldStripOpenAIResponsesInputItemID(itemType, id string) bool {
 
 func shouldStripOpenAIResponsesNonPairCallID(itemType string) bool {
 	switch strings.TrimSpace(itemType) {
-	case "message", "reasoning", "image_generation_call":
+	case "message", "reasoning", "image_generation_call", "web_search_call", "file_search_call", "code_interpreter_call":
 		return true
 	default:
 		return false

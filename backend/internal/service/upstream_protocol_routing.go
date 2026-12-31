@@ -117,16 +117,49 @@ func upstreamRoutingModel(account *Account, body []byte, defaultMappedModel stri
 	return resolveMappedUpstreamModel(account, body, defaultMappedModel)
 }
 
+// Only the latest non-empty configuration value is active. An unknown value
+// leaves the existing outbound effort in place instead of reviving a prior turn.
+func mergeResponsesConfigurationEffort(req *apicompat.ResponsesRequest, body []byte, chatAccount *Account, model string) bool {
+	idx, latest := latestResponsesInputEffort(body, nil)
+	if idx >= 0 && latest == "" {
+		// Persistent has no Chat or Anthropic equivalent. Drop the effort pinned
+		// for the prompt cache instead of running this turn at that level.
+		if req.Reasoning != nil {
+			req.Reasoning.Effort = ""
+		}
+		return true
+	}
+	effort := normalizeReasoningEffortMappingSource(latest)
+	if effort == "" {
+		return false
+	}
+	if chatAccount != nil {
+		effort = normalizeOpenAIReasoningEffortForModel(effort, model)
+		if effort == "none" && !shouldPreserveOpenAIResponsesNoneReasoningEffort(chatAccount) {
+			effort = ""
+		}
+	}
+	if req.Reasoning == nil {
+		req.Reasoning = &apicompat.ResponsesReasoning{}
+	}
+	req.Reasoning.Effort = effort
+	return true
+}
+
 // convertResponsesShapedChatBody 把发到 /v1/chat/completions 的 Responses 形状
 // 请求体（Cursor 兼容）转换为 Chat Completions 请求体。
-func (s *OpenAIGatewayService) convertResponsesShapedChatBody(body []byte) ([]byte, error) {
+func (s *OpenAIGatewayService) convertResponsesShapedChatBody(account *Account, body []byte) ([]byte, error) {
 	var responsesReq apicompat.ResponsesRequest
 	if err := json.Unmarshal(body, &responsesReq); err != nil {
 		return nil, fmt.Errorf("parse responses-shaped chat completions request: %w", err)
 	}
+	mergeResponsesConfigurationEffort(&responsesReq, body, account, resolveMappedUpstreamModel(account, body, ""))
 	chatReq, err := apicompat.ResponsesToChatCompletionsRequestWithOptions(
 		&responsesReq,
-		&apicompat.ResponsesToChatOptions{ReasoningContentByID: s.reasoningContentByID},
+		&apicompat.ResponsesToChatOptions{
+			ReasoningContentByID:    s.reasoningContentByID,
+			ForwardOpenAIExtensions: isOfficialOpenAIAPIKeyAccount(account),
+		},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("convert responses-shaped chat completions request: %w", err)

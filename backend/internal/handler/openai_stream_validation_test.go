@@ -110,6 +110,22 @@ func TestGatewayOpenAICompatibleHandlersAllowBooleanStreamToContinue(t *testing.
 				(&GatewayHandler{gatewayService: &service.GatewayService{}}).ChatCompletions(c)
 			},
 		},
+		{
+			name: "responses_null_stream",
+			path: "/v1/responses",
+			body: `{"model":"gpt-5","stream":null,"input":"hello"}`,
+			run: func(c *gin.Context) {
+				(&GatewayHandler{gatewayService: &service.GatewayService{}}).Responses(c)
+			},
+		},
+		{
+			name: "chat_completions_null_stream",
+			path: "/v1/chat/completions",
+			body: `{"model":"gpt-5","stream":null,"messages":[{"role":"user","content":"hello"}]}`,
+			run: func(c *gin.Context) {
+				(&GatewayHandler{gatewayService: &service.GatewayService{}}).ChatCompletions(c)
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -122,6 +138,12 @@ func TestGatewayOpenAICompatibleHandlersAllowBooleanStreamToContinue(t *testing.
 			require.Contains(t, rec.Body.String(), "This group is restricted to Claude Code clients")
 		})
 	}
+}
+
+func TestParseOpenAICompatibleStream_NullDefaultsToFalse(t *testing.T) {
+	stream, ok := parseOpenAICompatibleStream([]byte(`{"model":"gpt-5","stream":null}`))
+	require.True(t, ok)
+	require.False(t, stream)
 }
 
 func newOpenAICompatibleStreamValidationContext(path, body string, claudeCodeOnly bool) (*gin.Context, *httptest.ResponseRecorder) {

@@ -71,6 +71,7 @@ func (a *antigravityChatStreamAdapter) emitResponseEvent(event *apicompat.Respon
 
 type antigravityResponsesStreamAdapter struct {
 	anthropicState *apicompat.AnthropicEventToResponsesState
+	tools          *apicompat.ResponsesClientToolStreamRestorer
 }
 
 func newAntigravityResponsesStreamAdapter(model string) *antigravityResponsesStreamAdapter {
@@ -96,8 +97,10 @@ func (a *antigravityResponsesStreamAdapter) WriteError(writer *antigravityClient
 }
 
 func (a *antigravityResponsesStreamAdapter) emitResponseEvent(event apicompat.ResponsesStreamEvent, writer *antigravityClientWriter) {
-	if data, err := apicompat.ResponsesEventToSSE(event); err == nil {
-		writer.Write([]byte(data))
+	for _, restored := range a.tools.Restore(event) {
+		if data, err := apicompat.ResponsesEventToSSE(restored); err == nil {
+			writer.Write([]byte(data))
+		}
 	}
 }
 
@@ -538,13 +541,18 @@ func (s *AntigravityGatewayService) handleResponsesStreamingFromAntigravity(
 	resp *http.Response,
 	startTime time.Time,
 	originalModel string,
+	tools ...apicompat.ResponsesClientToolMapping,
 ) (*antigravityStreamResult, error) {
+	adapter := newAntigravityResponsesStreamAdapter(originalModel)
+	if len(tools) > 0 && hasResponsesClientToolMapping(tools[0]) {
+		adapter.tools = apicompat.NewResponsesClientToolStreamRestorer(tools[0])
+	}
 	return s.handleAntigravityCompatStream(
 		c,
 		resp,
 		startTime,
 		originalModel,
-		newAntigravityResponsesStreamAdapter(originalModel),
+		adapter,
 		"antigravity responses stream",
 	)
 }

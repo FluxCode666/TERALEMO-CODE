@@ -50,7 +50,7 @@ func AnthropicToResponsesWithMinOutputTokens(req *AnthropicRequest, minOutputTok
 
 	storeFalse := false
 	out.Store = &storeFalse
-	parallelToolCalls := true
+	parallelToolCalls := !anthropicToolChoiceDisablesParallel(req.ToolChoice)
 	out.ParallelToolCalls = &parallelToolCalls
 	out.Text = &ResponsesText{Verbosity: "medium"}
 
@@ -516,6 +516,20 @@ func openAIModelGeneration(model string) (int, bool) {
 	return major, true
 }
 
+func anthropicToolChoiceDisablesParallel(raw json.RawMessage) bool {
+	raw = normalizedRawJSON(raw)
+	if len(raw) == 0 {
+		return false
+	}
+	var tc struct {
+		DisableParallelToolUse bool `json:"disable_parallel_tool_use"`
+	}
+	if err := json.Unmarshal(raw, &tc); err != nil {
+		return false
+	}
+	return tc.DisableParallelToolUse
+}
+
 // normalizeToolParameters ensures the tool parameter schema is valid for
 // OpenAI's Responses API, which requires "properties" on object schemas.
 //
@@ -523,16 +537,17 @@ func openAIModelGeneration(model string) (int, bool) {
 //   - type=object without properties → adds "properties": {}
 //   - otherwise → returned unchanged
 func normalizeToolParameters(schema json.RawMessage) json.RawMessage {
-	if len(schema) == 0 || string(schema) == "null" {
+	trimmed := bytesTrimSpace(schema)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
 		return json.RawMessage(`{"type":"object","properties":{}}`)
 	}
 
 	var m map[string]json.RawMessage
-	if err := json.Unmarshal(schema, &m); err != nil {
+	if err := json.Unmarshal(trimmed, &m); err != nil {
 		return schema
 	}
 
-	typ := m["type"]
+	typ := bytesTrimSpace(m["type"])
 	if string(typ) != `"object"` {
 		return schema
 	}

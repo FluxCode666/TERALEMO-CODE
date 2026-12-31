@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -386,9 +387,14 @@ func removeOpenAIResponsesRejectedReasoningContentAtIndex(body []byte, index int
 
 func removeOpenAIResponsesRejectedNamespaceAtIndex(body []byte, index int) ([]byte, string, bool, error) {
 	itemPath := fmt.Sprintf("input.%d", index)
-	itemType := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, itemPath+".type").String()))
+	item := gjson.GetBytes(body, itemPath)
+	itemType := strings.ToLower(strings.TrimSpace(item.Get("type").String()))
 	switch itemType {
 	case "function_call", "tool_call", "custom_tool_call", "mcp_tool_call":
+	case "function_call_output":
+		if !apicompat.IsStandaloneFunctionCallOutput(item) {
+			return nil, "", false, nil
+		}
 	default:
 		return nil, "", false, nil
 	}

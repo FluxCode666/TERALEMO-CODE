@@ -136,6 +136,7 @@ type openAIWSPassthroughUsageMeta struct {
 	serviceTier              atomic.Pointer[string]
 	reasoningEffort          atomic.Pointer[string]
 	requestedReasoningEffort atomic.Pointer[string]
+	lastEffort               atomic.Pointer[openAIWSTurnEffort]
 	requestModel             atomic.Pointer[string]
 	upstreamModel            atomic.Pointer[string]
 
@@ -194,7 +195,12 @@ func (m *openAIWSPassthroughUsageMeta) updateFromResponseCreate(policyOutput []b
 		return
 	}
 	m.serviceTier.Store(extractOpenAIServiceTierFromBody(policyOutput))
-	m.reasoningEffort.Store(extractOpenAIReasoningEffortFromBody(policyOutput, mappedModel, requestModelForFrame))
+	if last := m.lastEffort.Load(); last.inheritedBy(policyOutput) {
+		m.requestedReasoningEffort.Store(last.requested)
+		m.reasoningEffort.Store(last.effective)
+	} else {
+		m.reasoningEffort.Store(extractOpenAIReasoningEffortFromBody(policyOutput, mappedModel, requestModelForFrame))
+	}
 	m.storeTurnModels(requestModelForFrame, policyOutput)
 }
 
@@ -1242,6 +1248,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					turnResult.Usage.OutputTokens,
 					turnResult.Usage.CacheReadInputTokens,
 				)
+				if effort := successfulOpenAIWSTurnEffort(turnResult); effort != nil {
+					usageMeta.lastEffort.Store(effort)
+				}
 				if hooks != nil && hooks.AfterTurn != nil {
 					hooks.AfterTurn(turnNo, turnResult, nil)
 				}

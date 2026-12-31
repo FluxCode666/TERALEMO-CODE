@@ -157,6 +157,26 @@ var openAIResponsesToolCallItemTypes = map[string]bool{
 	"mcp_tool_call":    true,
 }
 
+// shouldKeepOpenAIResponsesExternalMessageNamespaces 判定清理 input 残留 namespace 时
+// 是否保留独立上下文输出（无 call_id、带 name 的 function_call_output）上的 namespace。
+func shouldKeepOpenAIResponsesExternalMessageNamespaces(
+	account *Account,
+	transport OpenAIUpstreamTransport,
+	passthroughEnabled bool,
+	compactPath bool,
+) bool {
+	if account == nil || compactPath {
+		return false
+	}
+	if account.IsOpenAIApiKey() {
+		return true
+	}
+	if !account.IsOpenAIOAuthLike() {
+		return false
+	}
+	return !shouldFlattenOpenAIResponsesNamespaces(account, transport, passthroughEnabled, compactPath)
+}
+
 func isOpenAIResponsesToolCallItemType(itemType string) bool {
 	return openAIResponsesToolCallItemTypes[strings.ToLower(strings.TrimSpace(itemType))]
 }
@@ -184,15 +204,27 @@ func flattenOpenAIResponsesNamespaces(c *gin.Context, body []byte) ([]byte, erro
 	return rebuilt, nil
 }
 
+type openAIResponsesInputNamespaceStripOptions struct {
+	keepToolCallNamespaces        bool
+	keepExternalMessageNamespaces bool
+}
+
 // stripOpenAIResponsesInputNamespaces removes namespace only from direct input
 // array items. Namespace declarations and nested namespace fields are left
 // untouched. Rebuilding the input array once keeps this linear for long
 // histories and avoids decoding JSON numbers through float64.
 //
-// keepToolCallNamespaces 保留工具调用项（function_call / custom_tool_call 等）上的
-// namespace，让 Codex 调用能按上游要求原样回传；判定见
+// keepToolCallNamespaces 保留工具调用项（function_call / custom_tool_call 等）和无
+// call_id 的独立上下文输出上的 namespace，让 Codex 条目能按上游要求原样回传；判定见
 // shouldKeepOpenAIResponsesToolCallNamespaces。
 func stripOpenAIResponsesInputNamespaces(body []byte, keepToolCallNamespaces bool) ([]byte, error) {
+	return stripOpenAIResponsesInputNamespacesWithOptions(body, openAIResponsesInputNamespaceStripOptions{
+		keepToolCallNamespaces:        keepToolCallNamespaces,
+		keepExternalMessageNamespaces: keepToolCallNamespaces,
+	})
+}
+
+func stripOpenAIResponsesInputNamespacesWithOptions(body []byte, opts openAIResponsesInputNamespaceStripOptions) ([]byte, error) {
 	if !bytes.Contains(body, []byte(`"namespace"`)) {
 		return body, nil
 	}
@@ -208,7 +240,8 @@ func stripOpenAIResponsesInputNamespaces(body []byte, keepToolCallNamespaces boo
 	var stripErr error
 	input.ForEach(func(_, item gjson.Result) bool {
 		if !item.IsObject() || !item.Get("namespace").Exists() ||
-			(keepToolCallNamespaces && isOpenAIResponsesToolCallItemType(item.Get("type").String())) {
+			(opts.keepToolCallNamespaces && isOpenAIResponsesToolCallItemType(item.Get("type").String())) ||
+			(opts.keepExternalMessageNamespaces && apicompat.IsStandaloneFunctionCallOutput(item)) {
 			return true
 		}
 		itemBody, err := sjson.DeleteBytes([]byte(item.Raw), "namespace")

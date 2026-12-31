@@ -749,3 +749,21 @@ func TestNormalizeOpenAIResponsesRejectedFieldRetryBodyClearsUntypedStatusAtInde
 	require.Equal(t, "keep_a", gjson.GetBytes(retryBody, "input.0.status").String())
 	require.False(t, gjson.GetBytes(retryBody, "input.1.status").Exists())
 }
+
+func TestNormalizeOpenAIResponsesRejectedFieldRetryBodyRemovesStandaloneOutputNamespace(t *testing.T) {
+	upstreamErr := []byte(`{"error":{"type":"invalid_request_error","code":"unknown_parameter","param":"input[0].namespace","message":"Unknown parameter: 'input[0].namespace'."}}`)
+
+	standaloneBody := []byte(`{"input":[{"type":"function_call_output","namespace":"agent","name":"goal_objective","output":[{"type":"encrypted_content","encrypted_content":"abc"}]}]}`)
+	retryBody, reason, changed, err := normalizeOpenAIResponsesRejectedFieldRetryBody(http.StatusBadRequest, standaloneBody, upstreamErr)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "indexed namespace parameter rejection", reason)
+	require.False(t, gjson.GetBytes(retryBody, "input.0.namespace").Exists())
+	require.Equal(t, "goal_objective", gjson.GetBytes(retryBody, "input.0.name").String())
+
+	pairedBody := []byte(`{"input":[{"type":"function_call_output","call_id":"call_1","namespace":"agent","name":"read_goal","output":"ok"}]}`)
+	retryPaired, _, changedPaired, err := normalizeOpenAIResponsesRejectedFieldRetryBody(http.StatusBadRequest, pairedBody, upstreamErr)
+	require.NoError(t, err)
+	require.False(t, changedPaired)
+	require.Nil(t, retryPaired)
+}

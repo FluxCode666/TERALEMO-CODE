@@ -139,7 +139,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		return s.forwardChatCompletionsViaNativeAnthropic(ctx, c, account, body, defaultMappedModel)
 	case APIProtocolChatCompletions:
 		if convertResponsesShape {
-			chatBody, err := s.convertResponsesShapedChatBody(body)
+			chatBody, err := s.convertResponsesShapedChatBody(account, body)
 			if err != nil {
 				return nil, err
 			}
@@ -170,7 +170,15 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 		return nil, err
 	}
 
-	promptCacheKey = strings.TrimSpace(promptCacheKey)
+	// Explicit request-body prompt_cache_key takes precedence over header-derived
+	// values when forwarding upstream; sticky-session hashing in the handler keeps
+	// its existing header-first order.
+	if bodyKey := strings.TrimSpace(chatReq.PromptCacheKey); bodyKey != "" {
+		promptCacheKey = bodyKey
+		compatPromptCacheTenantIsolated = false
+	} else {
+		promptCacheKey = strings.TrimSpace(promptCacheKey)
+	}
 	compatPromptCacheInjected := false
 	if promptCacheKey == "" && !isResponsesShape && (account.UsesOpenAICodexProtocol() || account.IsOpenAIApiKey()) && shouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
 		promptCacheKey = deriveCompatPromptCacheKey(&chatReq, upstreamModel)

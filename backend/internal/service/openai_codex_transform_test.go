@@ -2199,3 +2199,127 @@ func TestFilterCodexInput_PreservesReasoningInMixedInput(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyCodexOAuthTransform_PreservesNewToolCallIDsAndStripsNonPairCallIDs(t *testing.T) {
+	reqBody := map[string]any{
+		"model": "gpt-5.4",
+		"input": []any{
+			map[string]any{"type": "message", "role": "user", "call_id": "drop_msg", "content": "hi"},
+			map[string]any{"type": "reasoning", "call_id": "drop_rs", "summary": []any{}},
+			map[string]any{"type": "image_generation_call", "id": "ig_1", "call_id": "drop_ig"},
+			map[string]any{"type": "shell_call", "id": "sh_1", "call_id": "call_sh_1", "action": map[string]any{"commands": []any{"ls"}}},
+			map[string]any{"type": "shell_call_output", "id": "sho_1", "call_id": "call_sh_1", "output": []any{}},
+			map[string]any{"type": "apply_patch_call", "id": "ap_1", "call_id": "call_ap_1", "operation": map[string]any{"type": "delete_file", "path": "a.txt"}},
+			map[string]any{"type": "apply_patch_call_output", "id": "apo_1", "call_id": "call_ap_1", "status": "completed"},
+			map[string]any{"type": "computer_call", "id": "cc_1", "call_id": "call_cc_1"},
+			map[string]any{"type": "computer_call_output", "id": "cco_1", "call_id": "call_cc_1", "output": map[string]any{}},
+			map[string]any{"type": "program", "id": "prg_1", "call_id": "call_prg_1"},
+			map[string]any{"type": "program_output", "id": "prgo_1", "call_id": "call_prg_1"},
+			map[string]any{"type": "local_shell_call_output", "id": "lsho_1", "output": "ok"},
+		},
+	}
+
+	applyCodexOAuthTransform(reqBody, true, false)
+
+	items, ok := reqBody["input"].([]any)
+	require.True(t, ok)
+	require.Len(t, items, 12)
+	for i := 0; i < 3; i++ {
+		item, ok := items[i].(map[string]any)
+		require.True(t, ok, "item %d must be an object", i)
+		require.NotContains(t, item, "call_id", "non-pair item %d must strip call_id", i)
+	}
+	wantCallIDs := map[int][2]string{
+		3:  {"sh_1", "call_sh_1"},
+		4:  {"sho_1", "call_sh_1"},
+		5:  {"ap_1", "call_ap_1"},
+		6:  {"apo_1", "call_ap_1"},
+		7:  {"cc_1", "call_cc_1"},
+		8:  {"cco_1", "call_cc_1"},
+		9:  {"prg_1", "call_prg_1"},
+		10: {"prgo_1", "call_prg_1"},
+	}
+	for idx, want := range wantCallIDs {
+		m, ok := items[idx].(map[string]any)
+		require.True(t, ok, "item %d must be an object", idx)
+		require.Equal(t, want[0], m["id"], "item %d id", idx)
+		require.Equal(t, want[1], m["call_id"], "item %d call_id", idx)
+	}
+	lsho, ok := items[11].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "lsho_1", lsho["id"])
+	require.NotContains(t, lsho, "call_id")
+}
+
+func TestNormalizeCodexToolChoice_RecognizesNamespaceAndAdditionalToolsFunctions(t *testing.T) {
+	t.Run("namespace_tools", func(t *testing.T) {
+		choice := map[string]any{"type": "function", "name": "spawn_agent"}
+		reqBody := map[string]any{
+			"model": "gpt-5.4",
+			"tools": []any{
+				map[string]any{
+					"type": "namespace",
+					"name": "agent",
+					"tools": []any{
+						map[string]any{"type": "function", "name": "spawn_agent"},
+					},
+				},
+			},
+			"tool_choice": choice,
+		}
+		require.False(t, normalizeCodexToolChoice(reqBody))
+		require.Equal(t, choice, reqBody["tool_choice"])
+	})
+
+	t.Run("namespace_qualified_name", func(t *testing.T) {
+		choice := map[string]any{"type": "function", "name": "agent.spawn_agent"}
+		reqBody := map[string]any{
+			"model": "gpt-5.4",
+			"tools": []any{
+				map[string]any{
+					"type": "namespace",
+					"name": "agent",
+					"children": []any{
+						map[string]any{"type": "function", "name": "spawn_agent"},
+					},
+				},
+			},
+			"tool_choice": choice,
+		}
+		require.False(t, normalizeCodexToolChoice(reqBody))
+		require.Equal(t, choice, reqBody["tool_choice"])
+	})
+
+	t.Run("additional_tools_function_and_namespace", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			choice map[string]any
+		}{
+			{name: "direct", choice: map[string]any{"type": "function", "name": "dyn_tool"}},
+			{name: "nested_namespace", choice: map[string]any{"type": "function", "name": "run_js", "namespace": "mcp__cua"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				reqBody := map[string]any{
+					"model": "gpt-5.4",
+					"input": []any{
+						map[string]any{
+							"type": "additional_tools",
+							"role": "developer",
+							"tools": []any{
+								map[string]any{"type": "function", "name": "dyn_tool"},
+								map[string]any{
+									"type":  "namespace",
+									"name":  "mcp__cua",
+									"tools": []any{map[string]any{"type": "function", "name": "run_js"}},
+								},
+							},
+						},
+					},
+					"tool_choice": tc.choice,
+				}
+				require.False(t, normalizeCodexToolChoice(reqBody))
+				require.Equal(t, tc.choice, reqBody["tool_choice"])
+			})
+		}
+	})
+}

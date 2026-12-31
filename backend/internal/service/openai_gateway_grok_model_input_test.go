@@ -230,3 +230,84 @@ func TestGrokDecoderCompatibility422FailsOverWithoutCooldown(t *testing.T) {
 	require.False(t, isGrokDecoderCompatibilityError(http.StatusUnprocessableEntity, []byte(`{"error":"messages[1].content is required"}`)))
 	require.False(t, isGrokDecoderCompatibilityError(http.StatusBadRequest, body))
 }
+
+func TestSanitizeGrokResponsesModelInputLowersStandaloneOutputBeforePairing(t *testing.T) {
+	mixed := []byte(`{
+		"model":"grok-4.5",
+		"input":[
+			{"type":"function_call_output","namespace":"agent","name":"goal_objective","output":[
+				{"type":"input_text","text":"goal header"},
+				{"type":"encrypted_content","encrypted_content":"goal body"}
+			]},
+			{"type":"function_call","call_id":"call_real","name":"read_file","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_real","output":"file contents"}
+		]
+	}`)
+
+	sanitized, err := sanitizeGrokResponsesModelInput(mixed)
+	require.NoError(t, err)
+	items := gjson.GetBytes(sanitized, "input").Array()
+	require.Len(t, items, 3)
+	require.Equal(t, "message", items[0].Get("type").String())
+	require.Equal(t, "user", items[0].Get("role").String())
+	require.Equal(t, "<external_goal_objective>", items[0].Get("content.0.text").String())
+	require.Equal(t, "goal header", items[0].Get("content.1.text").String())
+	require.Equal(t, "goal body", items[0].Get("content.2.text").String())
+	require.Equal(t, "</external_goal_objective>", items[0].Get("content.3.text").String())
+	require.Equal(t, "function_call", items[1].Get("type").String())
+	require.Equal(t, "call_real", items[1].Get("call_id").String())
+	require.Equal(t, "function_call_output", items[2].Get("type").String())
+	require.Equal(t, "call_real", items[2].Get("call_id").String())
+	require.Equal(t, "file contents", items[2].Get("output").String())
+
+	onlyStandalone := []byte(`{
+		"model":"grok-4.5",
+		"input":[{"type":"function_call_output","namespace":"agent","name":"goal_objective","output":"my goal"}]
+	}`)
+	sanitized2, err := sanitizeGrokResponsesModelInput(onlyStandalone)
+	require.NoError(t, err)
+	require.Equal(t, "message", gjson.GetBytes(sanitized2, "input.0.type").String())
+	require.Equal(t, "user", gjson.GetBytes(sanitized2, "input.0.role").String())
+	require.Equal(t, "<external_goal_objective>my goal</external_goal_objective>", gjson.GetBytes(sanitized2, "input.0.content.0.text").String())
+}
+
+func TestPatchGrokResponsesBodyHandlesAgentMessageContextCompactionAndConfigurationUpdate(t *testing.T) {
+	body := []byte(`{
+		"model":"grok-4.5",
+		"reasoning":{"effort":"low"},
+		"input":[
+			{"type":"agent_message","id":"amsg_1","author":"/root","recipient":"/root/w","content":[
+				{"type":"input_text","text":"Task:\n"},
+				{"type":"encrypted_content","encrypted_content":"secret task body"}
+			]},
+			{"type":"configuration_update","reasoning":{"effort":"medium"}},
+			{"type":"configuration_update","reasoning":{"effort":"max"}},
+			{"type":"context_compaction","id":"cmp_1","encrypted_content":"enc_blob","summary":[{"type":"summary_text","text":"prior summary"}]}
+		]
+	}`)
+
+	patched, err := patchGrokResponsesBody(body, "grok-4.5")
+	require.NoError(t, err)
+	// configuration_update effort ("max") must be merged BEFORE Grok effort normalization ("max" -> "high" for grok-4.5).
+	require.Equal(t, "high", gjson.GetBytes(patched, "reasoning.effort").String())
+	require.False(t, gjson.GetBytes(patched, `input.#(type=="configuration_update")`).Exists())
+
+	items := gjson.GetBytes(patched, "input").Array()
+	require.Len(t, items, 3)
+	require.Equal(t, "message", items[0].Get("type").String())
+	require.Equal(t, "user", items[0].Get("role").String())
+	require.Equal(t, "Task:\nsecret task body", items[0].Get("content.0.text").String())
+
+	// context_compaction must convert identically to compaction (reasoning + user conversation_summary).
+	require.Equal(t, "reasoning", items[1].Get("type").String())
+	require.Equal(t, "enc_blob", items[1].Get("encrypted_content").String())
+	require.Equal(t, "message", items[2].Get("type").String())
+	require.Equal(t, "user", items[2].Get("role").String())
+	require.Contains(t, items[2].Get("content.0.text").String(), "prior summary")
+
+	// Model that rejects reasoning (grok-composer) strips the merged effort cleanly.
+	composerPatched, err := patchGrokResponsesBody(body, "grok-composer")
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(composerPatched, "reasoning").Exists())
+	require.False(t, gjson.GetBytes(composerPatched, `input.#(type=="configuration_update")`).Exists())
+}

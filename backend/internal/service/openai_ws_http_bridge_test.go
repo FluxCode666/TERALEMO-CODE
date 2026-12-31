@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
@@ -32,10 +34,11 @@ func TestResolveOpenAIWSClientFirstMessageTimeout(t *testing.T) {
 }
 
 func TestPrepareOpenAIWSHTTPBridgeBodyStripsWSFields(t *testing.T) {
-	body, err := prepareOpenAIWSHTTPBridgeBody(nil, []byte(`{"type":"response.create","generate":true,"model":"gpt-5","stream":false,"previous_response_id":"resp_prev","input":"hi","sequence":900719925474099312345}`))
+	body, err := prepareOpenAIWSHTTPBridgeBody(nil, []byte(`{"type":"response.create","generate":true,"stream_id":"lane_1","model":"gpt-5","stream":false,"previous_response_id":"resp_prev","input":"hi","sequence":900719925474099312345}`))
 	require.NoError(t, err)
 	require.False(t, gjson.GetBytes(body, "type").Exists())
 	require.False(t, gjson.GetBytes(body, "generate").Exists())
+	require.False(t, gjson.GetBytes(body, "stream_id").Exists())
 	require.False(t, gjson.GetBytes(body, "previous_response_id").Exists())
 	require.Equal(t, "gpt-5", gjson.GetBytes(body, "model").String())
 	require.True(t, gjson.GetBytes(body, "stream").Bool())
@@ -160,7 +163,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnAPIKeyAdaptsClientTools(t *testing.T) {
 		cfg:          &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}},
 		httpUpstream: upstream,
 	}
-	account := &Account{ID: 5659, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1}
+	account := &Account{ID: 5659, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1, Credentials: map[string]any{"base_url": "https://relay.example"}}
 	payload := []byte(`{
 		"type":"response.create","model":"gpt-5","stream":true,
 		"tools":[{"type":"custom","name":"exec","description":"Run a command"}],
@@ -233,7 +236,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnAPIKeyRestoresClientToolsInResponseDone(t *t
 		cfg:          &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}},
 		httpUpstream: upstream,
 	}
-	account := &Account{ID: 5764, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1}
+	account := &Account{ID: 5764, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1, Credentials: map[string]any{"base_url": "https://relay.example"}}
 	payload := []byte(`{
 		"type":"response.create","model":"gpt-5","stream":true,
 		"tools":[{"type":"custom","name":"exec","description":"Run a command"}],
@@ -265,6 +268,122 @@ func TestProxyOpenAIWSHTTPBridgeTurnAPIKeyRestoresClientToolsInResponseDone(t *t
 	require.True(t, result.wsReplayInputExists)
 	require.Len(t, result.wsReplayInput, 1)
 	require.Equal(t, "custom_tool_call", gjson.GetBytes(result.wsReplayInput[0], "type").String())
+}
+
+func TestProxyOpenAIWSHTTPBridgeTurnOfficialAPIKeyInheritsNativeTools(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const tools = `[{"type":"custom","name":"lookup","format":{"type":"grammar","syntax":"lark","definition":"start: \"SELECT 1\""}}]`
+	const declare = `"tools":` + tools + `,`
+	const selectTool = `"previous_response_id":"resp_7708","tool_choice":{"type":"custom","name":"lookup"},`
+	for _, base := range []string{"", "https://api.openai.com/v1"} {
+		t.Run(base, func(t *testing.T) {
+			account := openAIStreamEncryptedRecoveryAccount()
+			account.Credentials["base_url"] = base
+			thirdParty := openAIStreamEncryptedRecoveryAccount()
+			thirdParty.ID++
+			c, _ := openAIStreamEncryptedRecoveryContext()
+			turn := 0
+			forward := func(target *Account, fields string) gjson.Result {
+				t.Helper()
+				turn++
+				svc, up := openAIStreamEncryptedRecoveryService(openAIAgentEncryptedSuccess())
+				payload := []byte(`{"type":"response.create","model":"gpt-5.4",` + fields + `"input":[{"role":"user","content":"continue"}]}`)
+				_, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, target, "test-token", payload, len(payload),
+					"gpt-5.4", "", "", "", "", turn, func([]byte) error { return nil })
+				require.NoError(t, err)
+				require.False(t, gjson.GetBytes(up.lastBody, "previous_response_id").Exists())
+				return gjson.GetBytes(up.lastBody, "tools")
+			}
+			require.JSONEq(t, tools, forward(account, declare).Raw)
+			require.JSONEq(t, tools, forward(account, selectTool).Raw)
+			require.JSONEq(t, "[]", forward(account, `"tools":[],`).Raw)
+			require.False(t, forward(account, "").Exists())
+			forward(account, declare)
+			require.False(t, forward(thirdParty, "").Exists())
+			require.Equal(t, "function", forward(thirdParty, declare).Get("0.type").String())
+			require.Equal(t, "function", forward(thirdParty, selectTool).Get("0.type").String())
+			require.False(t, forward(account, "").Exists())
+		})
+	}
+}
+
+func TestProxyOpenAIWSHTTPBridgeTurnOfficialAPIKeySkipsClientToolAdaptation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	payload := []byte(`{
+		"type":"response.create","model":"gpt-5.4","stream":true,
+		"tools":[
+			{"type":"custom","name":"sql_exec","format":{"type":"grammar","syntax":"lark","definition":"start: \"SELECT 1\""}},
+			{"type":"tool_search","execution":"server"}
+		],
+		"input":[
+			{"type":"custom_tool_call","id":"ctc_1","call_id":"call_1","name":"sql_exec","input":"SELECT 1"},
+			{"type":"custom_tool_call_output","call_id":"call_1","output":"1"}
+		]
+	}`)
+	sse := strings.Join([]string{
+		`data: {"type":"response.output_item.done","sequence_number":0,"output_index":0,"item":{"type":"custom_tool_call","id":"ctc_2","call_id":"call_2","name":"sql_exec","input":"SELECT 2","status":"completed"}}`,
+		``,
+		`data: {"type":"response.completed","sequence_number":1,"response":{"id":"resp_ws_official","status":"completed","output":[{"type":"custom_tool_call","id":"ctc_2","call_id":"call_2","name":"sql_exec","input":"SELECT 2","status":"completed"}],"usage":{"input_tokens":1,"output_tokens":1}}}`,
+		``,
+	}, "\n")
+
+	for _, tc := range []struct {
+		name    string
+		baseURL string
+	}{
+		{name: "empty_base_url", baseURL: ""},
+		{name: "official_api_openai_com_v1", baseURL: "https://api.openai.com/v1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(sse)),
+			}}
+			svc := &OpenAIGatewayService{
+				cfg:          &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}},
+				httpUpstream: upstream,
+			}
+			creds := map[string]any{"api_key": "test-token"}
+			if tc.baseURL != "" {
+				creds["base_url"] = tc.baseURL
+			}
+			account := &Account{ID: 6302, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1, Credentials: creds}
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+			setOpenAIWSHTTPBridgeToolState(c, openAIWSHTTPBridgeToolState{
+				ClientMapping: apicompat.ResponsesClientToolMapping{CustomTools: map[string]bool{"sql_exec": true}},
+			})
+			var events [][]byte
+
+			result, err := svc.proxyOpenAIWSHTTPBridgeTurn(
+				context.Background(), c, account, "test-token", payload, len(payload),
+				"gpt-5.4", "", "", "", "", 1,
+				func(message []byte) error {
+					events = append(events, append([]byte(nil), message...))
+					return nil
+				},
+			)
+
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			state, _ := openAIWSHTTPBridgeToolStateFromContext(c)
+			require.Empty(t, state.ClientMapping.CustomTools)
+			require.Equal(t, "custom", gjson.GetBytes(upstream.lastBody, "tools.0.type").String())
+			require.Equal(t, "grammar", gjson.GetBytes(upstream.lastBody, "tools.0.format.type").String())
+			require.Equal(t, "tool_search", gjson.GetBytes(upstream.lastBody, "tools.1.type").String())
+			require.Equal(t, "server", gjson.GetBytes(upstream.lastBody, "tools.1.execution").String())
+			require.Equal(t, "custom_tool_call", gjson.GetBytes(upstream.lastBody, "input.0.type").String())
+			require.Equal(t, "SELECT 1", gjson.GetBytes(upstream.lastBody, "input.0.input").String())
+			require.Len(t, events, 2)
+			require.Equal(t, "custom_tool_call", gjson.GetBytes(events[0], "item.type").String())
+			require.Equal(t, "SELECT 2", gjson.GetBytes(events[0], "item.input").String())
+			require.Equal(t, "custom_tool_call", gjson.GetBytes(events[1], "response.output.0.type").String())
+			require.Equal(t, "SELECT 2", gjson.GetBytes(events[1], "response.output.0.input").String())
+		})
+	}
 }
 
 func TestProxyOpenAIWSHTTPBridgeTurnGrokPromotesDiscoveryAndRestoresNamespaceSSE(t *testing.T) {
@@ -427,7 +546,7 @@ func TestOpenAIWSHTTPBridgeAPIKeyReusesClientToolMappingWhenFollowupOmitsTools(t
 	}
 	account := &Account{
 		ID: 9001, Name: "api-key-custom-followup", Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
-		Credentials: map[string]any{"api_key": "sk-upstream"}, Extra: map[string]any{"responses_websockets_v2_enabled": true},
+		Credentials: map[string]any{"api_key": "sk-upstream", "base_url": "https://relay.example"}, Extra: map[string]any{"responses_websockets_v2_enabled": true},
 		Concurrency: 1, Status: StatusActive, Schedulable: true,
 	}
 
@@ -2351,4 +2470,51 @@ func TestOpenAIWSHTTPBridge_IdleTimeoutClosesClientSession(t *testing.T) {
 		t.Fatal("timed out waiting for idle HTTP bridge session to close")
 	}
 	require.Len(t, upstream.bodies, 1, "an idle client must not leave a continuation request running")
+}
+
+func TestOpenAIWSBridgeNextHistoryCompactionContinuation(t *testing.T) {
+	message := json.RawMessage(`{"type":"message","content":"compaction_trigger"}`)
+	trigger := json.RawMessage(`{"type":"compaction_trigger"}`)
+	assistant := json.RawMessage(`{"type":"message","role":"assistant","content":"prior"}`)
+	update := json.RawMessage(`{"type":"configuration_update","reasoning":{"effort":"high"}}`)
+	input := []json.RawMessage{message, trigger}
+	failover := []json.RawMessage{message, assistant, trigger}
+
+	// Missing compacted result must preserve prior context without replaying the consumed trigger.
+	normal, retry := openAIWSBridgeNextHistory(PlatformOpenAI, input, failover, &OpenAIForwardResult{})
+	require.Equal(t, []json.RawMessage{message}, normal)
+	require.Equal(t, []json.RawMessage{message, assistant}, retry)
+	require.Equal(t, trigger, input[1])
+	require.Equal(t, trigger, failover[2])
+
+	for _, itemType := range []string{"compaction", "compaction_summary", "context_compaction"} {
+		t.Run(itemType, func(t *testing.T) {
+			compacted := json.RawMessage(`{"type":"` + itemType + `","id":"cmp_1","encrypted_content":"opaque"}`)
+			result := &OpenAIForwardResult{wsAccountFailoverReplayInput: []json.RawMessage{assistant, compacted, update}}
+			normal, retry = openAIWSBridgeNextHistory(PlatformOpenAI, input, failover, result)
+			require.Equal(t, []json.RawMessage{compacted, update}, normal)
+			require.Equal(t, normal, retry)
+		})
+	}
+
+	// Mentioning compaction_trigger inside message text must not alter normal replay.
+	summary := json.RawMessage(`{"type":"compaction_summary","encrypted_content":"opaque"}`)
+	result := &OpenAIForwardResult{wsAccountFailoverReplayInput: []json.RawMessage{assistant, summary}}
+	normal, retry = openAIWSBridgeNextHistory(PlatformOpenAI, input[:1], input[:1], result)
+	require.Equal(t, []json.RawMessage{message, assistant, summary}, normal)
+	require.Equal(t, normal, retry)
+}
+
+func TestOpenAIWSBridgeNextHistoryKeepsModelReplies(t *testing.T) {
+	user := json.RawMessage(`{"type":"message","role":"user","content":"hi"}`)
+	reply := json.RawMessage(`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}`)
+	sealed := json.RawMessage(`{"type":"reasoning","id":"rs_1","encrypted_content":"opaque"}`)
+	unsealed := json.RawMessage(`{"type":"reasoning","id":"rs_2","summary":[]}`)
+	call := json.RawMessage(`{"type":"function_call","call_id":"c1","name":"f","arguments":"{}"}`)
+	result := &OpenAIForwardResult{wsReplayInput: []json.RawMessage{call}, wsReplayInputExists: true, wsAccountFailoverReplayInput: []json.RawMessage{sealed, unsealed, reply, call}}
+	for _, platform := range []string{PlatformOpenAI, PlatformGrok} {
+		normal, retry := openAIWSBridgeNextHistory(platform, []json.RawMessage{user}, []json.RawMessage{user}, result)
+		require.Equal(t, []json.RawMessage{user, sealed, reply, call}, normal, platform)
+		require.Equal(t, []json.RawMessage{user, sealed, unsealed, reply, call}, retry, platform)
+	}
 }

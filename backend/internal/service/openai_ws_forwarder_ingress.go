@@ -18,6 +18,33 @@ import (
 	"github.com/tidwall/sjson"
 )
 
+type openAIWSTurnEffort struct {
+	responseID string
+	requested  *string
+	effective  *string
+}
+
+// Only the original delta can tell us whether the client changed effort.
+// Replayed history can contain older updates and the top-level pin can be stale.
+func (last *openAIWSTurnEffort) inheritedBy(frame []byte) bool {
+	if last == nil || last.responseID == "" || openAIWSPayloadStringFromRaw(frame, "previous_response_id") != last.responseID {
+		return false
+	}
+	idx, _ := latestResponsesInputEffort(frame, recognizedResponsesEffort)
+	return idx < 0
+}
+
+func successfulOpenAIWSTurnEffort(result *OpenAIForwardResult) *openAIWSTurnEffort {
+	if result == nil || result.UpstreamTerminalEvent == "" || !result.SucceededForScheduling() {
+		return nil
+	}
+	return &openAIWSTurnEffort{
+		responseID: strings.TrimSpace(result.RequestID),
+		requested:  result.RequestedReasoningEffort,
+		effective:  result.ReasoningEffort,
+	}
+}
+
 type openAIWSRejectedFieldRetryError struct {
 	body   []byte
 	reason string
@@ -522,6 +549,21 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	}
 
 	useHTTPBridge := forceHTTPBridge || s.shouldBridgeOpenAIWSHTTP(account, firstPayload.payloadBytes, firstPayload.previousResponseID)
+	var lastEffort *openAIWSTurnEffort
+	finishTurn := func(turn int, frame []byte, result *OpenAIForwardResult, turnErr error) {
+		if result != nil && lastEffort.inheritedBy(frame) {
+			result.RequestedReasoningEffort = lastEffort.requested
+			result.ReasoningEffort = lastEffort.effective
+		}
+		if turnErr == nil {
+			if effort := successfulOpenAIWSTurnEffort(result); effort != nil {
+				lastEffort = effort
+			}
+		}
+		if hooks != nil && hooks.AfterTurn != nil {
+			hooks.AfterTurn(turn, result, turnErr)
+		}
+	}
 	turnState := strings.TrimSpace(c.GetHeader(openAIWSTurnStateHeader))
 	stateStore := s.getOpenAIWSStateStore()
 	groupID := getOpenAIGroupIDFromContext(c)
@@ -694,9 +736,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if bridgeErr != nil && isOpenAIWSSessionPreempted(ctx) {
 				return errOpenAIWSSessionPreempted
 			}
-			if hooks != nil && hooks.AfterTurn != nil {
-				hooks.AfterTurn(turn, result, bridgeErr)
+			if result != nil && currentBridgePayload.requestedReasoningEffort != nil {
+				result.RequestedReasoningEffort = currentBridgePayload.requestedReasoningEffort
 			}
+			finishTurn(turn, currentBridgePayload.rawForHash, result, bridgeErr)
 			if bridgeErr != nil {
 				var failoverErr *UpstreamFailoverError
 				if turn > 1 && errors.As(bridgeErr, &failoverErr) && failoverErr != nil {
@@ -721,21 +764,11 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 			// turnReplayInput/turnAccountFailoverInput 可能共享同一头数组（转移自
 			// bridgeCurrentItems），保存历史必须经 combine 新建头，禁止就地 append。
-			bridgeReplayInput = turnReplayInput
-			bridgeReplayInputExists = turnReplayInputExists
-			if result.wsReplayInputExists {
-				bridgeReplayInput = combineOpenAIWSReplayItems(bridgeReplayInput, result.wsReplayInput)
-				bridgeReplayInputExists = true
-			}
-			bridgeAccountFailoverInput = turnAccountFailoverInput
-			bridgeAccountFailoverInputExists = turnAccountFailoverInputExists
-			if len(result.wsAccountFailoverReplayInput) > 0 {
-				bridgeAccountFailoverInput = combineOpenAIWSReplayItems(
-					bridgeAccountFailoverInput,
-					result.wsAccountFailoverReplayInput,
-				)
-				bridgeAccountFailoverInputExists = true
-			}
+			bridgeReplayInput, bridgeAccountFailoverInput = openAIWSBridgeNextHistory(
+				account.Platform, turnReplayInput, turnAccountFailoverInput, result,
+			)
+			bridgeReplayInputExists = turnReplayInputExists || len(bridgeReplayInput) > 0
+			bridgeAccountFailoverInputExists = turnAccountFailoverInputExists || len(result.wsAccountFailoverReplayInput) > 0
 			if bridgeTurnState := strings.TrimSpace(result.ResponseHeaders.Get(openAIWSTurnStateHeader)); bridgeTurnState != "" {
 				// Follow-up turns on this bridge retain their own upstream state;
 				// publishing it by session hash would leak it to independent bridges.
@@ -1495,6 +1528,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			return fmt.Errorf("normalize Codex websocket context-window boundary: %w", boundaryErr)
 		}
 		if contextWindowBoundary.Changed {
+			lastEffort = nil
 			currentPayload = boundaryPayload
 			currentPayloadBytes = len(boundaryPayload)
 			logOpenAIWSModeInfo(
@@ -1842,9 +1876,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		turnPrevRecoveryTried = false
 		lastTurnFinishedAt = time.Now()
 		lastTurnClean = true
-		if hooks != nil && hooks.AfterTurn != nil {
-			hooks.AfterTurn(turn, result, nil)
-		}
+		finishTurn(turn, currentClientPayload, result, nil)
 		if result == nil {
 			return errors.New("websocket turn result is nil")
 		}

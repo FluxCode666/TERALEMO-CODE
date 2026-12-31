@@ -397,7 +397,8 @@ func normalizeCodexToolChoice(reqBody map[string]any) bool {
 			delete(choiceMap, "function")
 			modified = true
 		}
-		if !codexToolsContainFunctionName(reqBody["tools"], name) {
+		namespace := strings.TrimSpace(firstNonEmptyString(choiceMap["namespace"]))
+		if !codexToolChoiceFunctionDeclared(reqBody, name, namespace) {
 			reqBody["tool_choice"] = "auto"
 			return true
 		}
@@ -439,6 +440,90 @@ func codexToolsContainType(rawTools any, toolType string) bool {
 		}
 		if strings.TrimSpace(firstNonEmptyString(tool["type"])) == toolType {
 			return true
+		}
+	}
+	return false
+}
+
+func codexToolChoiceFunctionDeclared(reqBody map[string]any, name, namespace string) bool {
+	if reqBody == nil || strings.TrimSpace(name) == "" {
+		return false
+	}
+	return codexToolsContainFunctionChoice(reqBody["tools"], name, namespace) ||
+		codexInputAdditionalToolsContainFunctionChoice(reqBody["input"], name, namespace)
+}
+
+func codexInputAdditionalToolsContainFunctionChoice(rawInput any, name, namespace string) bool {
+	input, ok := rawInput.([]any)
+	if !ok {
+		return false
+	}
+	for _, rawItem := range input {
+		item, ok := rawItem.(map[string]any)
+		if !ok || strings.TrimSpace(firstNonEmptyString(item["type"])) != "additional_tools" {
+			continue
+		}
+		if codexToolsContainFunctionChoice(item["tools"], name, namespace) {
+			return true
+		}
+	}
+	return false
+}
+
+func codexToolsContainFunctionChoice(rawTools any, name, namespace string) bool {
+	tools, ok := rawTools.([]any)
+	if !ok || strings.TrimSpace(name) == "" {
+		return false
+	}
+	normalizedName := strings.TrimSpace(name)
+	normalizedNS := strings.TrimSpace(namespace)
+	for _, rawTool := range tools {
+		tool, ok := rawTool.(map[string]any)
+		if !ok {
+			continue
+		}
+		toolType := strings.TrimSpace(firstNonEmptyString(tool["type"]))
+		switch toolType {
+		case "function":
+			toolName := strings.TrimSpace(firstNonEmptyString(tool["name"]))
+			if toolName == "" {
+				if function, ok := tool["function"].(map[string]any); ok {
+					toolName = strings.TrimSpace(firstNonEmptyString(function["name"]))
+				}
+			}
+			if toolName != normalizedName {
+				continue
+			}
+			if normalizedNS == "" || strings.TrimSpace(firstNonEmptyString(tool["namespace"])) == normalizedNS {
+				return true
+			}
+		case "namespace":
+			nsName := strings.TrimSpace(firstNonEmptyString(tool["name"]))
+			if normalizedNS != "" && nsName != normalizedNS {
+				continue
+			}
+			children, ok := tool["tools"].([]any)
+			if !ok || len(children) == 0 {
+				children, _ = tool["children"].([]any)
+			}
+			for _, rawChild := range children {
+				child, ok := rawChild.(map[string]any)
+				if !ok || strings.TrimSpace(firstNonEmptyString(child["type"])) != "function" {
+					continue
+				}
+				childName := strings.TrimSpace(firstNonEmptyString(child["name"]))
+				if childName == "" {
+					if function, ok := child["function"].(map[string]any); ok {
+						childName = strings.TrimSpace(firstNonEmptyString(function["name"]))
+					}
+				}
+				if childName == "" {
+					continue
+				}
+				if childName == normalizedName || (normalizedNS == "" && nsName != "" && nsName+"."+childName == normalizedName) {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -1701,7 +1786,9 @@ func filterCodexInputWithOptions(input []any, opts codexInputFilterOptions) []an
 			copied = true
 		}
 
-		if isCodexToolCallItemType(typ) {
+		// 独立上下文输出与服务端 tool_search 项本来就没有 call_id。把它们的 id
+		// 提升成 call_id 会伪造出找不到对应调用的工具结果，被上游拒绝。
+		if isCodexToolCallItemType(typ) && !isStandaloneFunctionCallOutputItem(m) && !isUnpairedServerToolSearchItem(m) {
 			callID, ok := m["call_id"].(string)
 			if !ok || strings.TrimSpace(callID) == "" {
 				if id, ok := m["id"].(string); ok && strings.TrimSpace(id) != "" {
@@ -1720,7 +1807,7 @@ func filterCodexInputWithOptions(input []any, opts codexInputFilterOptions) []an
 			}
 		}
 
-		if !isCodexToolCallItemType(typ) {
+		if shouldStripOpenAIResponsesNonPairCallID(typ) {
 			ensureCopy()
 			delete(newItem, "call_id")
 		}

@@ -23,6 +23,11 @@ func chatResponseFormatToResponsesTextFormat(raw json.RawMessage) json.RawMessag
 		return raw
 	}
 	schema["type"] = rawJSONString("json_schema")
+	// Chat Completions defaults strict to false while Responses defaults to strict,
+	// so make the intended mode explicit when absent or null.
+	if strictRaw, ok := schema["strict"]; !ok || len(normalizedRawJSON(strictRaw)) == 0 {
+		schema["strict"] = json.RawMessage("false")
+	}
 
 	out, err := json.Marshal(schema)
 	if err != nil {
@@ -54,6 +59,11 @@ func responsesTextFormatToChatResponseFormat(raw json.RawMessage) json.RawMessag
 	}
 	if len(schema) == 0 {
 		return raw
+	}
+	// Responses defaults json_schema.strict to true while Chat Completions
+	// defaults to false, so make strict=true explicit when absent or null.
+	if strictRaw, ok := schema["strict"]; !ok || len(normalizedRawJSON(strictRaw)) == 0 {
+		schema["strict"] = json.RawMessage("true")
 	}
 
 	schemaRaw, err := json.Marshal(schema)

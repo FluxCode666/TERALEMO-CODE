@@ -72,6 +72,7 @@ func (s *OpenAIGatewayService) forwardResponsesViaNativeAnthropic(
 		return nil, err
 	}
 	responsesReq.Model = upstreamModel
+	mergeResponsesConfigurationEffort(&responsesReq, body, nil, "")
 	anthropicReq, err := apicompat.ResponsesToAnthropicRequest(&responsesReq)
 	if err != nil {
 		writeResponsesError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -140,10 +141,13 @@ func (s *OpenAIGatewayService) forwardResponsesViaNativeAnthropic(
 		return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
 	}
 
+	writerSizeBefore := c.Writer.Size()
+	handle := s.handleResponsesBufferedFromNativeAnthropic
 	if clientStream {
-		return s.handleResponsesStreamingFromNativeAnthropic(resp, c, originalModel, billingModel, upstreamModel, reasoningEffort, startTime, clientToolMapping)
+		handle = s.handleResponsesStreamingFromNativeAnthropic
 	}
-	return s.handleResponsesBufferedFromNativeAnthropic(resp, c, originalModel, billingModel, upstreamModel, reasoningEffort, startTime, clientToolMapping)
+	result, err := handle(resp, c, originalModel, billingModel, upstreamModel, reasoningEffort, startTime, clientToolMapping)
+	return s.finishNativeAnthropicForward(ctx, c, account, resp, upstreamModel, c.Writer.Size() != writerSizeBefore, writeResponsesError, result, err)
 }
 
 // handleResponsesBufferedFromNativeAnthropic reads Anthropic SSE events, assembles
@@ -223,6 +227,10 @@ func (s *OpenAIGatewayService) handleResponsesBufferedFromNativeAnthropic(
 		var event apicompat.AnthropicStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
 			continue
+		}
+		if event.Type == "error" {
+			_ = resp.Body.Close()
+			return nil, &sseStreamErrorEventError{RawData: payload}
 		}
 
 		if event.Type == "message_start" && event.Message != nil {
@@ -329,6 +337,7 @@ func (s *OpenAIGatewayService) handleResponsesStreamingFromNativeAnthropic(
 	c.Writer.Header().Set("Connection", "keep-alive")
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.WriteHeader(http.StatusOK)
+	writerSizeBeforeStream := c.Writer.Size()
 
 	state := apicompat.NewAnthropicEventToResponsesState()
 	state.Model = originalModel
@@ -468,6 +477,17 @@ func (s *OpenAIGatewayService) handleResponsesStreamingFromNativeAnthropic(
 		var event apicompat.AnthropicStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
 			continue
+		}
+		if event.Type == "error" {
+			_ = resp.Body.Close()
+			if clientDisconnected {
+				return resultWithUsage(), nil
+			}
+			failure := anthropicSSEErrorFailure(payload)
+			if c.Writer.Size() != writerSizeBeforeStream {
+				writeAnthropicCompatResponsesStreamFailure(c, state, clientToolRestorer, failure)
+			}
+			return nil, failure.err
 		}
 
 		processAnthropicEvent(&event)

@@ -60,13 +60,16 @@ func AnthropicToChatCompletionsRequestWithMinOutputTokens(req *AnthropicRequest,
 		Messages: messages,
 		Stream:   req.Stream,
 	}
-
-	// Sampling params: reasoning models (gpt-5.x) reject temperature/top_p.
+	// Sampling and stop params: reasoning models (gpt-5.x+) reject temperature, top_p, and stop.
 	if !isReasoningModel(req.Model) {
 		out.Temperature = req.Temperature
 		out.TopP = req.TopP
+		if len(req.StopSeqs) > 0 {
+			if stopRaw, err := json.Marshal(req.StopSeqs); err == nil {
+				out.Stop = stopRaw
+			}
+		}
 	}
-
 	if req.MaxTokens > 0 {
 		v := req.MaxTokens
 		if v < minOutputTokens {
@@ -108,7 +111,7 @@ func AnthropicToChatCompletionsRequestWithMinOutputTokens(req *AnthropicRequest,
 	// Match the Responses bridge, including an explicit thinking disable.
 	out.ReasoningEffort = anthropicReasoningEffort(req)
 
-	parallelToolCalls := true
+	parallelToolCalls := !anthropicToolChoiceDisablesParallel(req.ToolChoice)
 	out.ParallelToolCalls = &parallelToolCalls
 
 	return out, nil
@@ -421,8 +424,8 @@ func ChatCompletionsResponseToAnthropic(resp *ChatCompletionsResponse, model str
 
 		if len(resp.Choices) > 0 {
 			choice := resp.Choices[0]
-			out.Content = chatMessageToAnthropicBlocks(choice.Message)
-			out.StopReason = AnthropicStopReasonPtr(chatFinishReasonToAnthropicStopReason(choice.FinishReason, out.Content))
+			out.Content = chatMessageToAnthropicBlocksWithFinishReason(choice.Message, choice.FinishReason)
+			out.StopReason = AnthropicStopReasonPtr(chatFinishReasonToAnthropicStopReason(choice.FinishReason, out.Content, choice.Message.Refusal != ""))
 			// "length" → "max_tokens" is handled by chatFinishReasonToAnthropicStopReason;
 			// Anthropic conveys max-tokens via stop_reason only, no incomplete_details field.
 		}
@@ -438,7 +441,7 @@ func ChatCompletionsResponseToAnthropic(resp *ChatCompletionsResponse, model str
 	// double-conversion path still reports a completed turn ("end_turn"), and
 	// stop_reason null/"" is invalid for completed non-stream responses.
 	if AnthropicStopReasonString(out.StopReason) == "" {
-		out.StopReason = AnthropicStopReasonPtr(chatFinishReasonToAnthropicStopReason("", out.Content))
+		out.StopReason = AnthropicStopReasonPtr(chatFinishReasonToAnthropicStopReason("", out.Content, false))
 	}
 	// The double-conversion path generates a response id when the upstream
 	// omits one (ChatCompletionsResponseToResponses); clients treat it as required.
@@ -454,6 +457,10 @@ func ChatCompletionsResponseToAnthropic(resp *ChatCompletionsResponse, model str
 // text block; tool_calls → tool_use blocks. Mirrors chatMessageToResponsesOutput
 // + the reasoning→thinking mapping in ResponsesToAnthropic.
 func chatMessageToAnthropicBlocks(message ChatMessage) []AnthropicContentBlock {
+	return chatMessageToAnthropicBlocksWithFinishReason(message, "")
+}
+
+func chatMessageToAnthropicBlocksWithFinishReason(message ChatMessage, finishReason string) []AnthropicContentBlock {
 	var blocks []AnthropicContentBlock
 	reasoning := message.reasoningText()
 
@@ -465,13 +472,16 @@ func chatMessageToAnthropicBlocks(message ChatMessage) []AnthropicContentBlock {
 	}
 
 	text := chatMessageContentText(message.Content)
-	// DeepSeek reasoning-only fallback: when there is no text and no tool calls,
-	// surface the reasoning content as visible text so the turn isn't empty.
-	if text == "" && strings.TrimSpace(reasoning) != "" && len(message.ToolCalls) == 0 {
+	// DeepSeek reasoning-only fallback: when there is no text, no refusal, and no
+	// tool calls, surface the reasoning content as visible text so the turn isn't empty.
+	if text == "" && message.Refusal == "" && finishReason != "content_filter" && strings.TrimSpace(reasoning) != "" && len(message.ToolCalls) == 0 {
 		text = reasoning
 	}
-	if text != "" || len(message.ToolCalls) == 0 {
+	if text != "" || (message.Refusal == "" && len(message.ToolCalls) == 0) {
 		blocks = append(blocks, AnthropicContentBlock{Type: "text", Text: text})
+	}
+	if message.Refusal != "" {
+		blocks = append(blocks, AnthropicContentBlock{Type: "text", Text: message.Refusal})
 	}
 
 	for _, toolCall := range message.ToolCalls {
@@ -493,19 +503,22 @@ func chatMessageToAnthropicBlocks(message ChatMessage) []AnthropicContentBlock {
 // chatFinishReasonToAnthropicStopReason maps Chat Completions finish_reason to
 // Anthropic stop_reason.
 //
-//	"length"     → "max_tokens"
-//	"tool_calls" → "tool_use"
-//	other        → "end_turn" (or "tool_use" if tool_use blocks present)
-//
-// "stop", "content_filter", and unknown reasons all map to a completed response
-// in the double-conversion path, which then derives stop_reason from the blocks.
-func chatFinishReasonToAnthropicStopReason(reason string, blocks []AnthropicContentBlock) string {
+//	"length"         → "max_tokens"
+//	"content_filter" → "refusal"
+//	"tool_calls"     → "tool_use"
+//	other            → "refusal" (if refused) / "tool_use" (if tool_use blocks) / "end_turn"
+func chatFinishReasonToAnthropicStopReason(reason string, blocks []AnthropicContentBlock, refused bool) string {
 	switch reason {
 	case "length":
 		return "max_tokens"
+	case "content_filter":
+		return "refusal"
 	case "tool_calls":
 		return "tool_use"
 	default:
+		if refused {
+			return "refusal"
+		}
 		if containsAnthropicToolUseBlock(blocks) {
 			return "tool_use"
 		}
@@ -566,6 +579,7 @@ type ChatCompletionsToAnthropicStreamState struct {
 	CurrentToolName     string
 	CurrentToolHadDelta bool
 	HasToolCall         bool
+	HasRefusal          bool
 
 	// Tool calls keyed by the upstream tool_call index. The Anthropic block
 	// index is assigned when the tool block is announced (content_block_start),
@@ -576,6 +590,9 @@ type ChatCompletionsToAnthropicStreamState struct {
 	toolBlockIndex    map[int]int
 	toolAnnounced     map[int]bool
 	toolName          map[int]string
+	toolCallID        map[int]string
+	lastToolSlot      int
+	toolSlotByID      map[string]int
 	pendingToolCallID map[int]string
 	pendingToolArgs   map[int]string
 
@@ -605,6 +622,9 @@ func NewChatCompletionsToAnthropicStreamState(model string) *ChatCompletionsToAn
 		toolBlockIndex:    make(map[int]int),
 		toolAnnounced:     make(map[int]bool),
 		toolName:          make(map[int]string),
+		toolCallID:        make(map[int]string),
+		toolSlotByID:      make(map[string]int),
+		lastToolSlot:      -1,
 		pendingToolCallID: make(map[int]string),
 		pendingToolArgs:   make(map[int]string),
 	}
@@ -660,6 +680,17 @@ func ChatCompletionsChunkToAnthropicEvents(
 			})...)
 		}
 
+		// Refusal content → visible text block + refusal stop_reason.
+		if choice.Delta.Refusal != nil && *choice.Delta.Refusal != "" {
+			state.HasRefusal = true
+			events = append(events, closeCCAnthropicBlockIfOpen(state, "thinking")...)
+			events = append(events, ensureCCAnthropicTextBlock(state)...)
+			events = append(events, ccAnthropicDelta(state, &AnthropicDelta{
+				Type: "text_delta",
+				Text: *choice.Delta.Refusal,
+			})...)
+		}
+
 		// Tool calls → tool_use blocks.
 		for _, toolCall := range choice.Delta.ToolCalls {
 			events = append(events, closeCCAnthropicBlockIfOpen(state, "thinking")...)
@@ -686,10 +717,8 @@ func FinalizeChatCompletionsAnthropicStream(state *ChatCompletionsToAnthropicStr
 		events = append(events, ensureCCAnthropicMessageStart(state)...)
 	}
 
-	// Announce tools whose name never arrived so their buffered arguments are
-	// not silently dropped. The double-conversion path announced these
-	// immediately with an empty name; the deferred announcement keeps that data
-	// preservation while still delivering correct names when they do arrive.
+	// Anthropic blocks are sequential. Finish pending parallel tools only
+	// after the still-open tool has received its last fragment.
 	if len(state.pendingToolCallID) > 0 {
 		idxs := make([]int, 0, len(state.pendingToolCallID))
 		for idx := range state.pendingToolCallID {
@@ -699,13 +728,13 @@ func FinalizeChatCompletionsAnthropicStream(state *ChatCompletionsToAnthropicStr
 		for _, idx := range idxs {
 			callID := state.pendingToolCallID[idx]
 			events = append(events, closeCCAnthropicBlock(state)...)
-			events = append(events, announceCCAnthropicToolBlock(state, idx, callID, "")...)
+			events = append(events, announceCCAnthropicToolBlock(state, idx, callID, state.toolName[idx])...)
 		}
 	}
 
 	events = append(events, closeCCAnthropicBlock(state)...)
 
-	stopReason := ccFinishReasonToAnthropicStopReason(state.FinishReason, state.HasToolCall)
+	stopReason := ccFinishReasonToAnthropicStopReason(state.FinishReason, state.HasToolCall, state.HasRefusal)
 
 	events = append(events,
 		AnthropicStreamEvent{
@@ -791,10 +820,42 @@ func ensureCCAnthropicTextBlock(state *ChatCompletionsToAnthropicStreamState) []
 // upstreams stream id/arguments before the name); argument fragments seen
 // before the announcement are buffered and flushed with it, later fragments
 // stream as input_json_delta on the tool's block.
-func handleCCAnthropicToolCall(state *ChatCompletionsToAnthropicStreamState, toolCall *ChatToolCall) []AnthropicStreamEvent {
-	idx := 0
+func ccAnthropicToolCallSlot(state *ChatCompletionsToAnthropicStreamState, toolCall *ChatToolCall) int {
 	if toolCall.Index != nil {
-		idx = *toolCall.Index
+		return *toolCall.Index
+	}
+	if toolCall.ID == "" && state.lastToolSlot >= 0 {
+		return state.lastToolSlot
+	}
+	if slot, ok := state.toolSlotByID[toolCall.ID]; ok {
+		return slot
+	}
+	slot := len(state.toolAnnounced)
+	for {
+		if _, exists := state.toolAnnounced[slot]; !exists {
+			return slot
+		}
+		slot++
+	}
+}
+
+func handleCCAnthropicToolCall(state *ChatCompletionsToAnthropicStreamState, toolCall *ChatToolCall) []AnthropicStreamEvent {
+	idx := ccAnthropicToolCallSlot(state, toolCall)
+	state.lastToolSlot = idx
+	if toolCall.ID != "" {
+		state.toolSlotByID[toolCall.ID] = idx
+	}
+	if toolCall.Index == nil && !state.toolAnnounced[idx] && (state.CurrentBlockType == "tool_use" || len(state.pendingToolCallID) > 0) {
+		if toolCall.ID != "" {
+			state.toolCallID[idx] = toolCall.ID
+		}
+		if toolCall.Function.Name != "" {
+			state.toolName[idx] = toolCall.Function.Name
+		}
+		state.toolAnnounced[idx] = false
+		state.pendingToolCallID[idx] = state.toolCallID[idx]
+		state.pendingToolArgs[idx] += toolCall.Function.Arguments
+		return nil
 	}
 
 	var events []AnthropicStreamEvent
@@ -808,6 +869,7 @@ func handleCCAnthropicToolCall(state *ChatCompletionsToAnthropicStreamState, too
 		if callID == "" {
 			callID = generateItemID()
 		}
+		state.toolCallID[idx] = callID
 		if name := toolCall.Function.Name; name != "" {
 			events = append(events, announceCCAnthropicToolBlock(state, idx, callID, name)...)
 		} else {
@@ -819,9 +881,12 @@ func handleCCAnthropicToolCall(state *ChatCompletionsToAnthropicStreamState, too
 		callID := state.pendingToolCallID[idx]
 		if toolCall.ID != "" {
 			callID = toolCall.ID
+			state.toolCallID[idx] = callID
 		}
 		events = append(events, closeCCAnthropicBlock(state)...)
 		events = append(events, announceCCAnthropicToolBlock(state, idx, callID, toolCall.Function.Name)...)
+	} else if toolCall.ID != "" {
+		state.toolCallID[idx] = toolCall.ID
 	}
 
 	// Argument fragment → input_json_delta on the tool's block once announced,
@@ -942,18 +1007,26 @@ func closeCCAnthropicBlock(state *ChatCompletionsToAnthropicStreamState) []Anthr
 
 // ccFinishReasonToAnthropicStopReason maps a Chat Completions finish_reason
 // (captured during streaming) to an Anthropic stop_reason for message_delta.
-func ccFinishReasonToAnthropicStopReason(reason string, hasToolCall bool) string {
+func ccFinishReasonToAnthropicStopReason(reason string, hasToolCall, hasRefusal bool) string {
 	switch reason {
 	case "length":
 		return "max_tokens"
+	case "content_filter":
+		return "refusal"
 	case "tool_calls":
 		return "tool_use"
 	case "stop":
+		if hasRefusal {
+			return "refusal"
+		}
 		if hasToolCall {
 			return "tool_use"
 		}
 		return "end_turn"
 	default:
+		if hasRefusal {
+			return "refusal"
+		}
 		if hasToolCall {
 			return "tool_use"
 		}

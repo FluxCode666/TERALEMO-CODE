@@ -52,7 +52,7 @@ func TestResponsesToAnthropic_CustomGrammarToolUsesObjectSchema(t *testing.T) {
 	assert.Equal(t, "apply_patch", tool.Name)
 	assert.Equal(t, "Apply a patch to the working tree", tool.Description)
 	requireObjectInputSchema(t, tool.InputSchema)
-	assert.JSONEq(t, `{"type":"object","properties":{}}`, string(tool.InputSchema))
+	assert.JSONEq(t, customToolInputSchema, string(tool.InputSchema))
 
 	wire, err := json.Marshal(tool)
 	require.NoError(t, err)
@@ -117,7 +117,7 @@ func TestResponsesToAnthropic_MixedToolsProduceValidAnthropicTools(t *testing.T)
 
 	assert.Empty(t, tools[1].Type)
 	assert.Equal(t, "apply_patch", tools[1].Name)
-	assert.JSONEq(t, `{"type":"object","properties":{}}`, string(tools[1].InputSchema))
+	assert.JSONEq(t, customToolInputSchema, string(tools[1].InputSchema))
 
 	assert.Equal(t, "web_search_20250305", tools[2].Type)
 	assert.Equal(t, "web_search", tools[2].Name)
@@ -129,14 +129,142 @@ func TestResponsesToAnthropic_MixedToolsProduceValidAnthropicTools(t *testing.T)
 
 func TestResponsesToAnthropic_DefaultToolNormalizesInputSchema(t *testing.T) {
 	tools := convertResponsesToAnthropicTools([]ResponsesTool{{
-		Type: "local_shell",
-		Name: "shell",
+		Type: "bash_20250124",
+		Name: "bash",
 	}})
 
 	require.Len(t, tools, 1)
-	assert.Equal(t, "local_shell", tools[0].Type)
-	assert.Equal(t, "shell", tools[0].Name)
+	assert.Equal(t, "bash_20250124", tools[0].Type)
+	assert.Equal(t, "bash", tools[0].Name)
 	assert.JSONEq(t, `{"type":"object","properties":{}}`, string(tools[0].InputSchema))
+}
+
+func TestResponsesToAnthropic_FiltersUnsupportedOpenAIBuiltinTools(t *testing.T) {
+	tools := convertResponsesToAnthropicTools([]ResponsesTool{
+		{Type: "image_generation"},
+		{Type: "shell"},
+		{Type: "apply_patch"},
+		{Type: "local_shell"},
+		{Type: "computer"},
+		{Type: "computer_use_preview"},
+		{Type: "file_search"},
+		{Type: "code_interpreter"},
+		{Type: "mcp"},
+		{Type: "tool_search"},
+		{Type: "x_search"},
+		{Type: "programmatic_tool_calling"},
+		{Type: "clock"},
+		{Type: "video_read"},
+		{Type: "video_metadata"},
+		{Type: "web_search_preview"},
+		{Type: "function", Name: "lookup", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)},
+		{Type: "custom", Name: "sql_exec"},
+		{Type: "bash_20250124", Name: "bash"},
+	})
+
+	require.Len(t, tools, 4)
+	assert.Equal(t, "web_search_20250305", tools[0].Type)
+	assert.Equal(t, "web_search", tools[0].Name)
+	assert.Equal(t, "lookup", tools[1].Name)
+	assert.Equal(t, "sql_exec", tools[2].Name)
+	assert.Equal(t, "bash_20250124", tools[3].Type)
+	assert.Equal(t, "bash", tools[3].Name)
+}
+
+func TestResponsesToAnthropic_ToolChoiceFilteredToolDowngradesOrOmits(t *testing.T) {
+	t.Run("all tools filtered omits tool_choice", func(t *testing.T) {
+		req := &ResponsesRequest{
+			Model: "claude-sonnet-4-6",
+			Input: json.RawMessage(`"hi"`),
+			Tools: []ResponsesTool{
+				{Type: "image_generation"},
+				{Type: "shell"},
+				{Type: "apply_patch"},
+			},
+			ToolChoice: json.RawMessage(`{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"foo"}]}`),
+		}
+		got, err := ResponsesToAnthropicRequest(req)
+		require.NoError(t, err)
+		assert.Empty(t, got.Tools)
+		assert.Empty(t, got.ToolChoice)
+	})
+
+	t.Run("choice targeting filtered builtin downgrades to auto", func(t *testing.T) {
+		req := &ResponsesRequest{
+			Model: "claude-sonnet-4-6",
+			Input: json.RawMessage(`"hi"`),
+			Tools: []ResponsesTool{
+				{Type: "shell"},
+				{Type: "function", Name: "lookup", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)},
+			},
+			ToolChoice: json.RawMessage(`{"type":"shell"}`),
+		}
+		got, err := ResponsesToAnthropicRequest(req)
+		require.NoError(t, err)
+		require.Len(t, got.Tools, 1)
+		assert.JSONEq(t, `{"type":"auto"}`, string(got.ToolChoice))
+	})
+
+	t.Run("choice targeting custom tool maps to anthropic tool", func(t *testing.T) {
+		req := &ResponsesRequest{
+			Model:      "claude-sonnet-4-6",
+			Input:      json.RawMessage(`"run sql"`),
+			Tools:      []ResponsesTool{{Type: "custom", Name: "sql_exec"}},
+			ToolChoice: json.RawMessage(`{"type":"custom","name":"sql_exec"}`),
+		}
+		got, err := ResponsesToAnthropicRequest(req)
+		require.NoError(t, err)
+		require.Len(t, got.Tools, 1)
+		assert.JSONEq(t, `{"type":"tool","name":"sql_exec"}`, string(got.ToolChoice))
+	})
+}
+
+func TestResponsesToAnthropic_AgentMessagePreservesEncryptedContent(t *testing.T) {
+	req := &ResponsesRequest{
+		Model: "claude-sonnet-4-6",
+		Input: json.RawMessage(`[
+			{
+				"type": "agent_message",
+				"author": "/root",
+				"recipient": "/root/worker",
+				"content": [
+					{"type": "input_text", "text": "envelope: "},
+					{"type": "encrypted_content", "encrypted_content": "task_body"}
+				]
+			}
+		]`),
+	}
+
+	got, err := ResponsesToAnthropicRequest(req)
+	require.NoError(t, err)
+	require.Len(t, got.Messages, 1)
+	assert.Equal(t, "user", got.Messages[0].Role)
+	assert.JSONEq(t, `"envelope: task_body"`, string(got.Messages[0].Content))
+}
+
+func TestResponsesToAnthropic_ServerToolSearchOutputWithoutCallIDPromotesDiscoveredTools(t *testing.T) {
+	req := &ResponsesRequest{
+		Model: "claude-sonnet-4-6",
+		Tools: []ResponsesTool{{Type: "tool_search"}},
+		Input: json.RawMessage(`[
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"weather?"}]},
+			{"type":"tool_search_call","id":"tsc_1","execution":"server","arguments":{"paths":["weather"]}},
+			{
+				"type":"tool_search_output",
+				"id":"tso_1",
+				"execution":"server",
+				"status":"completed",
+				"tools":[{"type":"function","name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}]
+			}
+		]`),
+	}
+
+	got, err := ResponsesToAnthropicRequest(req)
+	require.NoError(t, err)
+	require.Len(t, got.Tools, 1)
+	assert.Equal(t, "get_weather", got.Tools[0].Name)
+	require.Len(t, got.Messages, 1)
+	assert.Equal(t, "user", got.Messages[0].Role)
 }
 
 // Codex 的 codex_app 命名空间工具（如 automation_update）把 parameters 根节点声明为

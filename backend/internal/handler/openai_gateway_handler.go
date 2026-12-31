@@ -481,18 +481,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	} else if changed {
 		body = cappedBody
 	}
-	if normalizedBody, changed := normalizeCodexAutomationBootstrap(body); changed {
-		body = normalizedBody
-		reqLog.Info("openai.codex_automation_bootstrap_normalized",
-			zap.String("normalization", "call_output_to_user_message"),
-		)
-	}
-	if normalizedBody, changed := normalizeCodexDelegationBootstrap(body); changed {
-		body = normalizedBody
-		reqLog.Info("openai.codex_delegation_bootstrap_normalized",
-			zap.String("normalization", "call_output_to_user_message"),
-		)
-	}
+	body = normalizeCodexStandaloneOutputs(body, reqLog)
 
 	reqStream, ok := parseOpenAICompatibleStream(body)
 	if !ok {
@@ -1678,6 +1667,34 @@ func (h *OpenAIGatewayHandler) validateFunctionCallOutputRequest(c *gin.Context,
 	)
 	h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "function_call_output requires item_reference ids matching each call_id on HTTP requests; continuation via previous_response_id is only supported on Responses WebSocket v2")
 	return false
+}
+
+// normalizeCodexStandaloneOutputs 把 Codex 以「无 call_id 的 function_call_output」注入的
+// 条目改写成 user 消息。先处理格式已知的定时任务与委派，再兜底其余上下文（goal、
+// 浏览器标签页、终端信息等，以及因会话历史较长而未命中前两者的条目）。
+func normalizeCodexStandaloneOutputs(body []byte, reqLog *zap.Logger) []byte {
+	if !service.ResponsesInputHasStandaloneFunctionCallOutput(body) {
+		return body
+	}
+	if normalizedBody, changed := normalizeCodexAutomationBootstrap(body); changed {
+		body = normalizedBody
+		reqLog.Info("openai.codex_automation_bootstrap_normalized",
+			zap.String("normalization", "call_output_to_user_message"),
+		)
+	}
+	if normalizedBody, changed := normalizeCodexDelegationBootstrap(body); changed {
+		body = normalizedBody
+		reqLog.Info("openai.codex_delegation_bootstrap_normalized",
+			zap.String("normalization", "call_output_to_user_message"),
+		)
+	}
+	if normalizedBody, changed := service.LowerOpenAIResponsesStandaloneOutputs(body); changed {
+		body = normalizedBody
+		reqLog.Debug("openai.codex_standalone_outputs_normalized",
+			zap.String("normalization", "call_output_to_user_message"),
+		)
+	}
+	return body
 }
 
 func normalizeCodexDelegationBootstrap(body []byte) ([]byte, bool) {

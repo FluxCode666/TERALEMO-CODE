@@ -60,6 +60,13 @@ func (s *GeminiMessagesCompatService) ForwardAsChatCompletions(
 	if err != nil {
 		return nil, s.writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 	}
+	// ResponsesToAnthropicRequest drops effort for none and folds minimal to low
+	// for Anthropic compatibility; restore minimal/disabled intent for Gemini.
+	switch strings.ToLower(strings.TrimSpace(ccReq.ReasoningEffort)) {
+	case "none", "minimal":
+		anthropicReq.Thinking = &apicompat.AnthropicThinking{Type: "disabled"}
+		anthropicReq.OutputConfig = nil
+	}
 	anthropicReq.Stream = clientStream
 
 	claudeBody, err := json.Marshal(anthropicReq)

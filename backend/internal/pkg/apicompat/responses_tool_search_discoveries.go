@@ -87,6 +87,11 @@ func promotedResponsesToolSearchDiscoveries(tools, input []any) ([]any, error) {
 				}
 				children := make([]any, 0, len(identities))
 				for _, candidate := range identities {
+					// Custom collisions are resolved after promotion, with all declarations visible.
+					if candidate.identity.typ == "custom" {
+						children = append(children, candidate.child)
+						continue
+					}
 					appendTool, err := admitResponsesDiscoveredTool(known, candidate.flat, candidate.identity)
 					if err != nil {
 						return nil, err
@@ -143,6 +148,9 @@ func registerExistingResponsesToolIdentity(known map[string]responsesDiscoveredT
 			return
 		}
 		for _, candidate := range identities {
+			if candidate.identity.typ == "custom" {
+				continue
+			}
 			registerExistingResponsesIdentity(known, candidate.flat, candidate.identity)
 		}
 	}
@@ -214,7 +222,7 @@ func restoreInheritedResponsesClientToolDeclarations(lowered []any, mapping Resp
 		switch {
 		case mapping.ToolSearch && name == toolSearchProxyName:
 			restored = append(restored, map[string]any{"type": "tool_search"})
-		case mapping.CustomTools[name]:
+		case mapping.CustomTools[name] && mapping.NamespaceTools[name].Namespace == "":
 			copy := copyClientTool(tool)
 			copy["type"] = "custom"
 			restored = append(restored, copy)
@@ -222,6 +230,9 @@ func restoreInheritedResponsesClientToolDeclarations(lowered []any, mapping Resp
 			identity := mapping.NamespaceTools[name]
 			child := copyClientTool(tool)
 			child["type"] = "function"
+			if identity.Custom {
+				child["type"] = "custom"
+			}
 			child["name"] = identity.Name
 			restored = append(restored, map[string]any{
 				"type": "namespace", "name": identity.Namespace, "tools": []any{child},
@@ -251,10 +262,11 @@ func responsesNamespaceToolDiscovery(tool map[string]any) (map[string]any, []res
 	identities := make([]responsesNamespaceToolCandidate, 0, len(children))
 	for _, rawChild := range children {
 		child, ok := rawChild.(map[string]any)
-		if !ok || strings.TrimSpace(stringValue(child["type"])) != "function" {
+		kind := strings.TrimSpace(stringValue(child["type"]))
+		if !ok || (kind != "function" && kind != "custom") {
 			continue
 		}
-		childCopy, direct, ok := responsesDirectToolDiscovery(child, "function")
+		childCopy, direct, ok := responsesDirectToolDiscovery(child, kind)
 		if !ok {
 			continue
 		}
@@ -263,7 +275,7 @@ func responsesNamespaceToolDiscovery(tool map[string]any) (map[string]any, []res
 			flat:  flat,
 			child: childCopy,
 			identity: responsesDiscoveredToolIdentity{
-				typ: "namespace", name: direct.name, namespace: namespace, encoded: direct.encoded,
+				typ: kind, name: direct.name, namespace: namespace, encoded: direct.encoded,
 			},
 		})
 	}

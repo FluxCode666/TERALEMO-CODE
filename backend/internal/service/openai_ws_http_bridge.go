@@ -17,6 +17,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 const (
@@ -30,6 +31,7 @@ const openAIWSHTTPBridgeToolStateContextKey = "openai_ws_http_bridge_tool_state"
 type openAIWSHTTPBridgeToolState struct {
 	ClientMapping apicompat.ResponsesClientToolMapping
 	LoweredTools  json.RawMessage
+	NativeTools   json.RawMessage
 }
 
 func openAIWSHTTPBridgeToolStateFromContext(c *gin.Context) (openAIWSHTTPBridgeToolState, bool) {
@@ -47,6 +49,15 @@ func setOpenAIWSHTTPBridgeToolState(c *gin.Context, state openAIWSHTTPBridgeTool
 	}
 	state.LoweredTools = append(json.RawMessage(nil), state.LoweredTools...)
 	c.Set(openAIWSHTTPBridgeToolStateContextKey, state)
+}
+
+func clearOpenAIWSHTTPBridgeToolState(c *gin.Context) {
+	if c == nil {
+		return
+	}
+	if _, exists := c.Get(openAIWSHTTPBridgeToolStateContextKey); exists {
+		c.Set(openAIWSHTTPBridgeToolStateContextKey, openAIWSHTTPBridgeToolState{})
+	}
 }
 
 func decodeOpenAIWSHTTPBridgeLoweredTools(raw json.RawMessage) []any {
@@ -253,9 +264,16 @@ func prepareOpenAIWSHTTPBridgeBody(account *Account, payload []byte) ([]byte, er
 	delete(body, "type")
 	delete(body, "generate")
 	delete(body, "previous_response_id")
+	delete(body, "stream_id")
 	deleteOpenAIResponsesNoneReasoningEffortFromObject(account, body)
 	body["stream"] = true
-	return json.Marshal(body)
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	// WS 客户端的独立上下文输出由 WSv2 上游原生支持，改走 HTTP 时与 HTTP 入口保持一致。
+	encoded, _ = LowerOpenAIResponsesStandaloneOutputs(encoded)
+	return encoded, nil
 }
 
 type openAIWSToolCallReplayCollector struct {
@@ -344,6 +362,45 @@ func (c *openAIWSToolCallReplayCollector) addItem(item gjson.Result) {
 	}
 	c.seen[key] = struct{}{}
 	c.items = append(c.items, json.RawMessage(raw))
+}
+
+// A normalized compaction_trigger is a one-turn command, not conversation
+// history. Consume it only after forwarding, never on the in-flight retry.
+// Both replay paths must resume from the same compacted window, including
+// any configuration updates that follow the encrypted compaction item.
+func openAIWSBridgeNextHistory(platform string, input, failover []json.RawMessage, result *OpenAIForwardResult) ([]json.RawMessage, []json.RawMessage) {
+	output := result.wsAccountFailoverReplayInput
+	if n := len(input); platform == PlatformOpenAI && n > 0 && gjson.GetBytes(input[n-1], "type").Str == openAICompactionTriggerItemType {
+		for i := len(output) - 1; i >= 0; i-- {
+			item := gjson.Parse(openAIWSPayloadStringView(output[i]))
+			if isResponsesCompactionItemType(item.Get("type").Str) && item.Get("encrypted_content").Str != "" {
+				window := slices.Clone(output[i:])
+				return window, window
+			}
+		}
+		// A missing compacted result must not discard the original context.
+		input = input[: n-1 : n-1]
+		if m := len(failover); m > 0 && gjson.GetBytes(failover[m-1], "type").Str == openAICompactionTriggerItemType {
+			failover = failover[: m-1 : m-1]
+		}
+	}
+	// The HTTP request has no previous_response_id, so the model only sees its
+	// earlier replies if they are replayed here.
+	return combineOpenAIWSReplayItems(input, replayableOpenAIWSBridgeOutput(output)), combineOpenAIWSReplayItems(failover, output)
+}
+
+// Reasoning without encrypted_content can only be resolved by ID, which fails
+// for responses the upstream did not store.
+func replayableOpenAIWSBridgeOutput(output []json.RawMessage) []json.RawMessage {
+	replay := make([]json.RawMessage, 0, len(output))
+	for _, raw := range output {
+		item := gjson.Parse(openAIWSPayloadStringView(raw))
+		if item.Get("type").Str == "reasoning" && item.Get("encrypted_content").Str == "" {
+			continue
+		}
+		replay = append(replay, raw)
+	}
+	return replay
 }
 
 func buildOpenAIWSHTTPBridgeErrorEvent(statusCode int, message string) []byte {
@@ -450,10 +507,10 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		return nil, fmt.Errorf("prepare http bridge body: %w", err)
 	}
 	grokIntentSourceBody := append([]byte(nil), body...)
-	_, grokExplicitToolsField := openAIWSHTTPBridgeRawField(grokIntentSourceBody, "tools")
+	explicitTools, toolsPresent := openAIWSHTTPBridgeRawField(grokIntentSourceBody, "tools")
 	grokExplicitToolIntent := account.Platform == PlatformGrok && hasGrokResponsesToolIntent(grokIntentSourceBody)
 	var clientToolMapping apicompat.ResponsesClientToolMapping
-	functionToolUpstream := (account.Platform == PlatformOpenAI && account.Type == AccountTypeAPIKey) || account.Platform == PlatformGrok
+	functionToolUpstream := shouldAdaptOpenAIResponsesClientToolsForAccount(account) || account.Platform == PlatformGrok
 	if functionToolUpstream {
 		if account.Platform == PlatformGrok {
 			body, err = sanitizeGrokResponsesInput(body)
@@ -472,7 +529,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		if err != nil {
 			return nil, fmt.Errorf("adapt %s client tools: %w", openAIWSHTTPBridgeToolUpstreamName(account), err)
 		}
-		if account.Platform == PlatformGrok && !grokExplicitToolsField && !grokExplicitToolIntent && len(inheritedLoweredTools) > 0 && hasGrokResponsesToolIntent(body) {
+		if account.Platform == PlatformGrok && !toolsPresent && !grokExplicitToolIntent && len(inheritedLoweredTools) > 0 && hasGrokResponsesToolIntent(body) {
 			// This continuation omitted tools, so the pre-adapter source cannot
 			// represent the effective inherited declarations. Cache routing must
 			// see the rehydrated tool intent or it will replace client functions
@@ -488,6 +545,27 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			ClientMapping: clientToolMapping,
 			LoweredTools:  loweredTools,
 		})
+	} else if isOfficialOpenAIAPIKeyAccount(account) {
+		// The HTTP request has no previous_response_id. Only native declarations
+		// retain custom formats, and the context may outlive an account attempt.
+		state, _ := openAIWSHTTPBridgeToolStateFromContext(c)
+		if toolsPresent {
+			tools := parseRawJSONView(explicitTools)
+			if tools.IsArray() && tools.Get("0").Exists() {
+				setOpenAIWSHTTPBridgeToolState(c, openAIWSHTTPBridgeToolState{NativeTools: explicitTools})
+			} else {
+				clearOpenAIWSHTTPBridgeToolState(c)
+			}
+		} else if len(state.NativeTools) > 0 {
+			body, err = sjson.SetRawBytes(body, "tools", state.NativeTools)
+			if err != nil {
+				return nil, fmt.Errorf("restore native HTTP bridge tools: %w", err)
+			}
+		} else {
+			clearOpenAIWSHTTPBridgeToolState(c)
+		}
+	} else {
+		clearOpenAIWSHTTPBridgeToolState(c)
 	}
 	if account.Platform != PlatformGrok && isOpenAIResponsesLiteWebSocketPayload(payload) {
 		liteBody, liteChanged, liteErr := normalizeOpenAIResponsesLitePayloadForAccount(body, account)

@@ -643,7 +643,7 @@ func openAIWSRawItemsHasPrefix(items []json.RawMessage, prefix []json.RawMessage
 
 func openAIWSRawItemsHasFunctionCallOutput(items []json.RawMessage) bool {
 	for _, item := range items {
-		if isCodexToolCallOutputItemType(gjson.GetBytes(item, "type").String()) {
+		if isPairedToolCallOutputItem(parseRawJSONView(item)) {
 			return true
 		}
 	}
@@ -664,7 +664,7 @@ func openAIWSRawItemsHaveToolCallContextForOutputs(items []json.RawMessage) bool
 			if callID != "" {
 				contextCallIDs[callID] = struct{}{}
 			}
-		case isCodexToolCallOutputItemType(itemType):
+		case isPairedToolCallOutputItem(parseRawJSONView(item)):
 			if callID == "" {
 				return false
 			}
@@ -706,7 +706,7 @@ func sanitizeOpenAIWSHistoricalReplayToolCalls(
 
 	sanitized := make([]json.RawMessage, 0, len(previousItems))
 	for _, item := range previousItems {
-		if isCodexToolCallContextItemType(gjson.GetBytes(item, "type").String()) {
+		if isCodexToolCallContextItemType(gjson.GetBytes(item, "type").String()) && !isServerToolSearchCall(parseRawJSONView(item)) {
 			callID := strings.TrimSpace(gjson.GetBytes(item, "call_id").String())
 			if _, paired := outputCallIDs[callID]; !paired {
 				continue
@@ -727,14 +727,14 @@ func openAIWSRawPayloadHasToolCallOutput(payload []byte) bool {
 	}
 	if input.IsArray() {
 		for _, item := range input.Array() {
-			if isCodexToolCallOutputItemType(item.Get("type").String()) {
+			if isPairedToolCallOutputItem(item) {
 				return true
 			}
 		}
 		return false
 	}
 	if input.Type == gjson.JSON {
-		return isCodexToolCallOutputItemType(input.Get("type").String())
+		return isPairedToolCallOutputItem(input)
 	}
 	return false
 }

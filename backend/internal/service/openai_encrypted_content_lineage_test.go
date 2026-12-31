@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestCollectOpenAIEncryptedContentDigestsRaw(t *testing.T) {
@@ -213,4 +214,28 @@ func TestOpenAIWSStateStoreInvalidEncryptedContentLineage(t *testing.T) {
 		digests := store.GetSessionInvalidEncryptedContentDigests(1, "session-c")
 		require.Len(t, digests, openAIWSInvalidEncryptedDigestsPerSession)
 	})
+}
+
+func TestContextCompactionRecognizedInCompactionAndEncryptedLineage(t *testing.T) {
+	t.Parallel()
+
+	require.True(t, isResponsesCompactionItemType("context_compaction"))
+	require.True(t, openAIEncryptedLineageItemType("context_compaction"))
+
+	payload := []byte(`{
+		"model":"gpt-5.4",
+		"input":[
+			{"type":"context_compaction","id":"cmp_ctx_1","encrypted_content":"stale-ctx-cipher"},
+			{"type":"message","role":"user","content":"continue"}
+		]
+	}`)
+	digests := collectOpenAIEncryptedContentDigestsRaw(payload)
+	require.Equal(t, []string{openAIEncryptedContentDigest("stale-ctx-cipher")}, digests)
+
+	invalid := map[string]struct{}{digests[0]: {}}
+	stripped, count, err := stripOpenAIInvalidEncryptedContentRaw(payload, invalid)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	require.Len(t, gjson.GetBytes(stripped, "input").Array(), 1)
+	require.Equal(t, "message", gjson.GetBytes(stripped, "input.0.type").String())
 }

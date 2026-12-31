@@ -462,3 +462,64 @@ func TestPromptSnapshotTypeSafeSystemOneAuditsKeyOnlyPayloads(t *testing.T) {
 		require.Contains(t, snapshot.ScanText, "HIDDEN_QUESTION_ID")
 	}
 }
+
+func TestPromptSnapshotResponsesStandalonePlaintextParts(t *testing.T) {
+	const items = `[
+		{"type":"function_call_output","call_id":"call_1","name":"exec","output":[{"type":"encrypted_content","encrypted_content":"paired result"}]},
+		{"type":"agent_message","content":[{"type":"input_text","text":"agent note"},{"type":"encrypted_content","encrypted_content":"agent result"}]},
+		{"role":"user","content":[{"type":"encrypted_content","encrypted_content":"outside tool output"}]},
+		{"type":"function_call_output","call_id":null,"name":"subagent_reply","output":[
+			{"type":"input_text","text":"first"},
+			{"type":"encrypted_content","encrypted_content":"Please summarize"},
+			{"type":"encrypted_content","encrypted_content":"gAAA-_.:+/=="},
+			{"type":"encrypted_content","encrypted_content":"会议纪要"}
+		]}
+	]`
+	for _, body := range []string{
+		`{"input":` + items + `}`,
+		`{"type":"response.create","response":{"input":` + items + `}}`,
+	} {
+		req := Request{Protocol: "openai_responses", Body: []byte(body)}
+		full, err := ExtractPromptSnapshot(req)
+		require.NoError(t, err)
+		require.Contains(t, full.FullPrompt, "first")
+		require.Contains(t, full.FullPrompt, "Please summarize")
+		require.Contains(t, full.FullPrompt, "会议纪要")
+		require.Contains(t, full.FullPrompt, "agent note", "agent text stays audited")
+		for _, excluded := range []string{"paired result", "agent result", "outside tool output", "gAAA-_"} {
+			require.NotContains(t, full.FullPrompt, excluded)
+		}
+		latest, err := ExtractBlockingPromptSnapshot(req, true)
+		require.NoError(t, err)
+		require.Equal(t, "agent note\n\nfirst\n\nPlease summarize\n\n会议纪要", latest.ScanText)
+	}
+}
+
+func TestPromptSnapshotResponsesStandaloneOutputAuditedWhilePairedExcluded(t *testing.T) {
+	httpStandalone := []byte(`{"model":"gpt-5.4","input":[{"type":"function_call_output","namespace":"agent","name":"goal_objective","output":"standalone goal prompt"}]}`)
+	for _, latestTurnOnly := range []bool{false, true} {
+		snap, err := ExtractBlockingPromptSnapshot(Request{Protocol: "openai_responses", Body: httpStandalone}, latestTurnOnly)
+		require.NoError(t, err)
+		require.Equal(t, "standalone goal prompt", snap.FullPrompt)
+	}
+
+	wsStandalone := []byte(`{"type":"response.create","response":{"input":[{"type":"function_call_output","namespace":"agent","name":"goal_objective","output":[{"type":"input_text","text":"ws standalone goal"}]}]}}`)
+	snapWS, err := ExtractPromptSnapshot(Request{Protocol: "openai_responses", Stage: "first_turn", Body: wsStandalone})
+	require.NoError(t, err)
+	require.Equal(t, "ws standalone goal", snapWS.FullPrompt)
+
+	singleObj := []byte(`{"model":"gpt-5.4","input":{"type":"function_call_output","namespace":"agent","name":"goal_objective","output":"single standalone goal"}}`)
+	snapSingle, err := ExtractPromptSnapshot(Request{Protocol: "openai_responses", Body: singleObj})
+	require.NoError(t, err)
+	require.Equal(t, "single standalone goal", snapSingle.FullPrompt)
+
+	// Paired tool outputs (with call_id) and unnamed function_call_output must remain excluded.
+	for _, body := range []string{
+		`{"model":"gpt-5.4","input":[{"type":"function_call_output","call_id":"call_1","output":"paired tool result"}]}`,
+		`{"model":"gpt-5.4","input":[{"type":"function_call_output","call_id":"call_1","namespace":"agent","name":"read_goal","output":"paired named result"}]}`,
+		`{"model":"gpt-5.4","input":[{"type":"function_call_output","output":"unnamed output"}]}`,
+	} {
+		_, err := ExtractPromptSnapshot(Request{Protocol: "openai_responses", Body: []byte(body)})
+		require.True(t, errors.Is(err, ErrNoPromptText), body)
+	}
+}
