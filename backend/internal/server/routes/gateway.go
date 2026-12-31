@@ -391,6 +391,49 @@ func RegisterGatewayRoutes(
 		gemini.GET("/cachedContents/:cacheID", h.Gateway.GeminiCachedContentsGet)
 		gemini.PATCH("/cachedContents/:cacheID", h.Gateway.GeminiCachedContentsPatch)
 		gemini.DELETE("/cachedContents/:cacheID", h.Gateway.GeminiCachedContentsDelete)
+
+		gemini.POST("/interactions", h.Gateway.GeminiInteractionCreate)
+		gemini.GET("/interactions/:id", h.Gateway.GeminiInteractionByID)
+		gemini.DELETE("/interactions/:id", h.Gateway.GeminiInteractionByID)
+		gemini.POST("/interactions/:id/cancel", h.Gateway.GeminiInteractionByID)
+		gemini.POST("/decisions", h.Gateway.GeminiInteractionCreate)
+		gemini.POST("/environments:action", h.Gateway.GeminiEnvironmentRuntime)
+		gemini.GET("/interactions:action", h.Gateway.GeminiEnvironmentRuntime)
+
+		gemini.GET("/files", h.Gateway.GeminiFiles)
+		gemini.GET("/files/:id", h.Gateway.GeminiFiles)
+		gemini.DELETE("/files/:id", h.Gateway.GeminiFiles)
+		// Gin 将冒号解释成参数，处理器只接受完整的 files:register 路径。
+		gemini.POST("/files:action", h.Gateway.GeminiFiles)
+		gemini.GET("/generatedFiles", h.Gateway.GeminiFiles)
+		gemini.GET("/generatedFiles/:id", h.Gateway.GeminiFiles)
+		gemini.GET("/environments/:id/files", h.Gateway.GeminiEnvironmentFiles)
+		gemini.GET("/environments/:id/files/*filePath", h.Gateway.GeminiEnvironmentFiles)
+		for _, collection := range []string{"/voices", "/agents", "/agents/templates", "/environments", "/credentials", "/triggers", "/webhooks"} {
+			gemini.GET(collection, h.Gateway.GeminiResource)
+			if collection != "/triggers" {
+				gemini.POST(collection, h.Gateway.GeminiResource)
+			}
+			gemini.GET(collection+"/:id", h.Gateway.GeminiResource)
+			gemini.DELETE(collection+"/:id", h.Gateway.GeminiResource)
+			if collection != "/voices" && collection != "/environments" {
+				gemini.PATCH(collection+"/:id", h.Gateway.GeminiResource)
+			}
+		}
+		gemini.POST("/webhooks/:id", h.Gateway.GeminiResource)
+		gemini.GET("/triggers/:id/executions", h.Gateway.GeminiResource)
+		gemini.POST("/triggers/:id/executions", h.Gateway.GeminiResource)
+	}
+	upload := r.Group("/upload/v1beta", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm)
+	upload.Use(middleware.APIKeyAuthWithSubscriptionGoogle(apiKeyService, subscriptionService, cfg))
+	upload.Use(groupModelAllowlist)
+	upload.Use(compositeGeminiTarget)
+	upload.Use(requireGroupGoogle)
+	{
+		upload.POST("/files", h.Gateway.GeminiUpload)
+		upload.PUT("/environments/:id/files/*filePath", h.Gateway.GeminiUpload)
+		upload.POST("/sessions/:token", h.Gateway.GeminiUpload)
+		upload.PUT("/sessions/:token", h.Gateway.GeminiUpload)
 	}
 
 	// OpenAI Responses API（不带v1前缀的别名）— auto-route based on group platform
@@ -654,10 +697,34 @@ func compositeGeminiTargetPlatformMiddleware(resolver *service.CompositeRouteRes
 		apiKey, ok := middleware.GetAPIKeyFromContext(c)
 		if ok && apiKey != nil && apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite {
 			model := compositeGeminiModelFromParams(c)
+			if c.Request.Method == http.MethodPost && (requestmodel.IsGeminiInteractionsRoute(c.FullPath()) || c.FullPath() == handler.EndpointGeminiDecisions) {
+				body, err := pkghttputil.ReadRequestBodyWithPrealloc(c.Request)
+				if err != nil {
+					status := http.StatusBadRequest
+					var limit *http.MaxBytesError
+					if errors.As(err, &limit) {
+						status = http.StatusRequestEntityTooLarge
+					}
+					middleware.GoogleErrorWriter(c, status, "Failed to read Gemini request body")
+					c.Abort()
+					return
+				}
+				requestmodel.ResetRequestBody(c.Request, body)
+				model, _ = requestmodel.JSONModelPathForRoute(c.FullPath(), body)
+				if model == "" && c.FullPath() == handler.EndpointGeminiDecisions {
+					model = service.GeminiDefaultDecisionModel
+				}
+			}
 			if model != "" {
 				decision, err := resolver.Resolve(c.Request.Context(), apiKey.Group.ID, model, service.CompositeRouteEndpointGemini)
 				if err != nil {
 					c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"type": "server_error", "message": "Failed to resolve composite model route"}})
+					c.Abort()
+					return
+				}
+				if decision.OAuthAmbiguous() {
+					service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
+					middleware.GoogleErrorWriter(c, http.StatusBadRequest, decision.AmbiguousMessage())
 					c.Abort()
 					return
 				}

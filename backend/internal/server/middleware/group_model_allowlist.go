@@ -48,8 +48,9 @@ func GroupModelAllowlist() gin.HandlerFunc {
 			return
 		}
 
-		if isResponsesWebSocketRoute(c) {
-			// Responses WS 长连接由 ResponsesWebSocket 校验首帧与每个 response.create。
+		if isResponsesWebSocketRoute(c) || isGeminiUploadRoute(c) {
+			// Responses WS 长连接由 ResponsesWebSocket 校验首帧与每个 response.create；
+			// Gemini /upload/v1beta 上传路由承载二进制文件分片，不含模型名，直接放行避免整包缓冲。
 			c.Next()
 			return
 		}
@@ -109,6 +110,14 @@ func isResponsesWebSocketRoute(c *gin.Context) bool {
 	return false
 }
 
+// isGeminiUploadRoute 判断当前请求是否为 Gemini Files/Environments 二进制上传入口。
+func isGeminiUploadRoute(c *gin.Context) bool {
+	if c.Request == nil || c.Request.URL == nil {
+		return false
+	}
+	return strings.HasPrefix(c.Request.URL.Path, "/upload/v1beta/")
+}
+
 // groupModelAllowlistModelsFromBody 读取请求体并提取客户端模型名，随后把请求体
 // 回填（PrereadBody），保证后续 handler 零拷贝重读。读取失败按现有合成中间件
 // 的方式返回 400/413（返回 false 表示已写出响应并 Abort）。
@@ -161,7 +170,7 @@ func groupModelAllowlistErrorWriter(c *gin.Context) GatewayErrorWriter {
 		path = c.Request.URL.Path
 	}
 	switch {
-	case strings.HasPrefix(path, "/v1beta") || strings.HasPrefix(path, "/antigravity/v1beta"):
+	case strings.HasPrefix(path, "/v1beta") || strings.HasPrefix(path, "/upload/v1beta") || strings.HasPrefix(path, "/antigravity/v1beta"):
 		return GoogleErrorWriter
 	case strings.Contains(path, "/messages"):
 		return AnthropicErrorWriter

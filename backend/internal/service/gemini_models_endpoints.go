@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/gemini"
@@ -48,6 +50,9 @@ func (s *GeminiMessagesCompatService) SelectAccountForModelsEndpoints(ctx contex
 	var selected *Account
 	for i := range accounts {
 		acc := &accounts[i]
+		if !geminiProjectAllowsKey(ctx, acc) {
+			continue
+		}
 		if selected == nil {
 			selected = acc
 			continue
@@ -121,11 +126,21 @@ func modelsEndpointAccountRank(a *Account) int {
 // AI Studio 兼容账号原样返回上游响应；Vertex 服务账号读取 Google 发布方模型列表后转换格式，
 // 上游非 2xx 时原样返回该响应；Vertex API Key 账号返回内置列表。
 func (s *GeminiMessagesCompatService) ForwardListModels(ctx context.Context, account *Account) (*UpstreamHTTPResult, error) {
+	return s.ForwardListModelsWithQuery(ctx, account, "", "")
+}
+
+// ForwardListModelsWithQuery 与 ForwardListModels 相同，并把客户端的分页参数转发给 AI Studio 兼容上游。
+// pageSize 非空但不是正整数时返回 AI Studio 格式的 400。Vertex 账号始终返回完整列表，不分页。
+func (s *GeminiMessagesCompatService) ForwardListModelsWithQuery(ctx context.Context, account *Account, pageSize, pageToken string) (*UpstreamHTTPResult, error) {
 	if account == nil {
 		return nil, errors.New("account is nil")
 	}
+	query, err := geminiModelsListQuery(pageSize, pageToken)
+	if err != nil {
+		return geminiModelsErrorResult(http.StatusBadRequest, err.Error())
+	}
 	if !account.IsVertexServiceAccount() {
-		return s.forwardGeminiModelsGET(ctx, account, "/v1beta/models")
+		return s.forwardGeminiModelsGET(ctx, account, "/v1beta/models", query)
 	}
 	if account.IsVertexAPIKey() {
 		return geminiModelsJSONResult(http.StatusOK, gemini.FallbackModelsList())
@@ -152,7 +167,7 @@ func (s *GeminiMessagesCompatService) ForwardGetModel(ctx context.Context, accou
 		return nil, errors.New("account is nil")
 	}
 	if !account.IsVertexServiceAccount() {
-		return s.forwardGeminiModelsGET(ctx, account, "/v1beta/models/"+model)
+		return s.forwardGeminiModelsGET(ctx, account, "/v1beta/models/"+model, nil)
 	}
 	if account.IsVertexAPIKey() {
 		return geminiModelsJSONResult(http.StatusOK, gemini.FallbackModel(model))
@@ -168,18 +183,28 @@ func (s *GeminiMessagesCompatService) ForwardGetModel(ctx context.Context, accou
 	if slices.Contains(modelIDs, model) {
 		return geminiModelsJSONResult(http.StatusOK, gemini.FallbackModel(model))
 	}
-	return geminiModelsJSONResult(http.StatusNotFound, map[string]any{
-		"error": map[string]any{
-			"code":    http.StatusNotFound,
-			"message": fmt.Sprintf("models/%s is not found", model),
-			"status":  googleapi.HTTPStatusToGoogleStatus(http.StatusNotFound),
-		},
-	})
+	return geminiModelsErrorResult(http.StatusNotFound, fmt.Sprintf("models/%s is not found", model))
+}
+
+// geminiModelsListQuery 校验模型列表的分页参数，返回可直接编码到上游 URL 的查询参数；空参数不转发。
+func geminiModelsListQuery(pageSize, pageToken string) (url.Values, error) {
+	query := url.Values{}
+	if pageSize = strings.TrimSpace(pageSize); pageSize != "" {
+		size, err := strconv.ParseInt(pageSize, 10, 32)
+		if err != nil || size <= 0 {
+			return nil, errors.New("pageSize must be a positive integer")
+		}
+		query.Set("pageSize", strconv.FormatInt(size, 10))
+	}
+	if pageToken != "" {
+		query.Set("pageToken", pageToken)
+	}
+	return query, nil
 }
 
 // forwardGeminiModelsGET 向 AI Studio 兼容上游转发模型接口的 GET 请求。
-// path 会被直接拼到上游 base URL 后面，因此按路径护栏逐片段校验，见 upstream_path_guard.go。
-func (s *GeminiMessagesCompatService) forwardGeminiModelsGET(ctx context.Context, account *Account, path string) (*UpstreamHTTPResult, error) {
+// path 会被直接拼到上游 base URL 后面，因此按路径护栏逐片段校验，见 upstream_path_guard.go；query 编码后追加。
+func (s *GeminiMessagesCompatService) forwardGeminiModelsGET(ctx context.Context, account *Account, path string, query url.Values) (*UpstreamHTTPResult, error) {
 	sanitizedPath, ok := sanitizedUpstreamPathSuffix(path)
 	if !ok || sanitizedPath == "" {
 		return nil, errors.New("invalid path")
@@ -191,6 +216,9 @@ func (s *GeminiMessagesCompatService) forwardGeminiModelsGET(ctx context.Context
 		return nil, err
 	}
 	fullURL := strings.TrimRight(normalizedBaseURL, "/") + sanitizedPath
+	if len(query) > 0 {
+		fullURL += "?" + query.Encode()
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
 	if err != nil {
@@ -286,6 +314,17 @@ func (s *GeminiMessagesCompatService) doGeminiModelsGET(req *http.Request, accou
 		Headers:    filteredHeaders,
 		Body:       body,
 	}, nil
+}
+
+// geminiModelsErrorResult 返回网关生成的 AI Studio 格式错误响应。
+func geminiModelsErrorResult(status int, message string) (*UpstreamHTTPResult, error) {
+	return geminiModelsJSONResult(status, map[string]any{
+		"error": map[string]any{
+			"code":    status,
+			"message": message,
+			"status":  googleapi.HTTPStatusToGoogleStatus(status),
+		},
+	})
 }
 
 // geminiModelsJSONResult 把网关生成的模型接口响应包装成 UpstreamHTTPResult，交给 handler 统一写出。

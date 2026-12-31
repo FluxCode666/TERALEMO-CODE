@@ -5,6 +5,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -253,5 +254,96 @@ func TestFromBodyForRouteReturnsFirstCandidate(t *testing.T) {
 	got := FromBodyForRoute("", "application/json", []byte(`{"model":"first","model":"last"}`))
 	if got != "first" {
 		t.Fatalf("dispatch helper keeps gjson-first semantics, got %q", got)
+	}
+}
+
+const geminiInteractionsRoute = "/v1beta/interactions"
+
+func TestIsGeminiInteractionsRoute(t *testing.T) {
+	for _, path := range []string{geminiInteractionsRoute, " /v1beta/interactions "} {
+		if !IsGeminiInteractionsRoute(path) {
+			t.Fatalf("%q should be the interactions route", path)
+		}
+	}
+	for _, path := range []string{"", "/v1beta/interactions/:id", "/v1/interactions", "/v1beta/models", "/v1/messages"} {
+		if IsGeminiInteractionsRoute(path) {
+			t.Fatalf("%q should not be the interactions route", path)
+		}
+	}
+}
+
+func TestFromBodyCandidatesGeminiInteractions(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"model only", `{"model":"gemini-4-neon","input":"hi"}`, []string{"gemini-4-neon"}},
+		{"agent only", `{"agent":"deep-research-preview-04-2026","input":"hi"}`, []string{"deep-research-preview-04-2026"}},
+		{"both, model first", `{"agent":"deep-research-preview-04-2026","model":"gemini-4-neon"}`, []string{"gemini-4-neon", "deep-research-preview-04-2026"}},
+		{"case variants and duplicates", `{"Agent":"a1","agent":"a2","MODEL":"m1","model":"m2"}`, []string{"m1", "m2", "a1", "a2"}},
+		{"blank model", `{"model":" ","agent":" agt_x "}`, []string{"agt_x"}},
+		{"non-string fields", `{"model":1,"agent":{"name":"x"}}`, nil},
+		{"nested agent ignored", `{"input":{"agent":"x","model":"y"}}`, nil},
+		{"session model ignored", `{"session":{"model":"x"}}`, nil},
+		{"neither", `{"input":"hi"}`, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FromBodyCandidates(geminiInteractionsRoute, "application/json", []byte(tc.body))
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("got %#v, want %#v", got, tc.want)
+			}
+			first := ""
+			if len(tc.want) > 0 {
+				first = tc.want[0]
+			}
+			if got := FromBodyForRoute(geminiInteractionsRoute, "application/json", []byte(tc.body)); got != first {
+				t.Fatalf("first candidate: got %q, want %q", got, first)
+			}
+		})
+	}
+}
+
+func TestFromBodyCandidatesIgnoresAgentOutsideInteractions(t *testing.T) {
+	body := []byte(`{"agent":"deep-research-preview-04-2026"}`)
+	for _, route := range []string{"", "/v1/messages", "/v1/responses", "/v1/live"} {
+		if got := FromBodyCandidates(route, "application/json", body); len(got) != 0 {
+			t.Fatalf("%q: agent must not be a candidate, got %#v", route, got)
+		}
+	}
+}
+
+func TestFromBodyCandidatesGeminiInteractionsMultipart(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	_ = writer.WriteField("model", "gemini-4-neon")
+	_ = writer.WriteField("agent", "ignored")
+	_ = writer.Close()
+
+	got := FromBodyCandidates(geminiInteractionsRoute, writer.FormDataContentType(), body.Bytes())
+	if !slices.Equal(got, []string{"gemini-4-neon"}) {
+		t.Fatalf("multipart keeps the form rules, got %#v", got)
+	}
+}
+
+func TestJSONModelPathForRouteGeminiInteractions(t *testing.T) {
+	cases := []struct {
+		name, route, body, wantModel, wantPath string
+	}{
+		{"model", geminiInteractionsRoute, `{"model":"gemini-4-neon"}`, "gemini-4-neon", "model"},
+		{"agent", geminiInteractionsRoute, `{"agent":"deep-research-preview-04-2026"}`, "deep-research-preview-04-2026", "agent"},
+		{"model wins", geminiInteractionsRoute, `{"agent":"a","model":"m"}`, "m", "model"},
+		{"blank model falls through", geminiInteractionsRoute, `{"model":"","agent":"a"}`, "a", "agent"},
+		{"session ignored", geminiInteractionsRoute, `{"session":{"model":"s"}}`, "", ""},
+		{"agent ignored elsewhere", "/v1/messages", `{"agent":"a"}`, "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			model, path := JSONModelPathForRoute(tc.route, []byte(tc.body))
+			if model != tc.wantModel || path != tc.wantPath {
+				t.Fatalf("got (%q, %q), want (%q, %q)", model, path, tc.wantModel, tc.wantPath)
+			}
+		})
 	}
 }

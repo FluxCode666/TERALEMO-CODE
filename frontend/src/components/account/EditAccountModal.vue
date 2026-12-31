@@ -518,6 +518,8 @@
           </div>
         </div>
 
+        <GeminiProjectOwnerField v-if="account.platform === 'gemini'" v-model="geminiProjectOwner" />
+
         <!-- Gemini 显式缓存上游开关：仅自定义地址的 Gemini API Key 账号 -->
         <div
           v-if="account.platform === 'gemini' && !isOfficialGeminiBaseUrl(editBaseUrl)"
@@ -3267,6 +3269,8 @@
 import VirtualPoolSelect from '@/components/account/VirtualPoolSelect.vue'
 import { applyVirtualPoolBinding, readVirtualPoolBinding } from '@/components/account/virtualPoolBinding'
 import ImageProtocolField from './ImageProtocolField.vue'
+import GeminiProjectOwnerField from './GeminiProjectOwnerField.vue'
+import { applyGeminiProjectOwner } from '@/utils/geminiProjectOwner'
 import VideoProtocolField from './VideoProtocolField.vue'
 import VideoPrivacyField from './VideoPrivacyField.vue'
 import VideoCapabilityField from './VideoCapabilityField.vue'
@@ -3783,6 +3787,7 @@ const MAX_POOL_MODE_RETRY_COUNT = 10
 const DEFAULT_POOL_MODE_RETRY_STATUS_CODES = [401, 403, 429]
 const GROK_CLIENT_TOOL_CACHE_EXTRA_KEY = 'grok_client_tool_cache_enabled'
 const poolModeEnabled = ref(false)
+const geminiProjectOwner = ref('')
 const explicitCacheUpstreamEnabled = ref(false)
 const explicitCacheUpstreamMaxTTL = ref<string | number>('')
 const poolModeRetryCount = ref(DEFAULT_POOL_MODE_RETRY_COUNT)
@@ -4761,6 +4766,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     )
     poolModeRetryStatusCodesInput.value = formatPoolModeRetryStatusCodes(credentials.pool_mode_retry_status_codes)
 
+    geminiProjectOwner.value = String(credentials.gemini_project_owner_key_id ?? '')
     explicitCacheUpstreamEnabled.value = credentials.explicit_cache_upstream === true
     explicitCacheUpstreamMaxTTL.value =
       normalizeExplicitCacheUpstreamMaxTTL(credentials.explicit_cache_upstream_max_ttl_seconds) ?? ''
@@ -4839,6 +4845,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     poolModeEnabled.value = false
     poolModeRetryCount.value = DEFAULT_POOL_MODE_RETRY_COUNT
     poolModeRetryStatusCodesInput.value = ''
+    geminiProjectOwner.value = ''
     explicitCacheUpstreamEnabled.value = false
     explicitCacheUpstreamMaxTTL.value = ''
     customErrorCodesEnabled.value = false
@@ -5618,6 +5625,10 @@ const handleSubmit = async () => {
         delete newCredentials.pool_mode_retry_status_codes
       }
 
+      if (props.account.platform === 'gemini' && !applyGeminiProjectOwner(newCredentials, geminiProjectOwner.value)) {
+        appStore.showError(t('admin.accounts.geminiProjectOwnerInvalid'))
+        return
+      }
       applyExplicitCacheUpstreamCredentials(
         newCredentials,
         props.account.platform === 'gemini' && !isOfficialGeminiBaseUrl(editBaseUrl.value) && explicitCacheUpstreamEnabled.value,

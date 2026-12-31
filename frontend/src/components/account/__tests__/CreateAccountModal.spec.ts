@@ -1024,6 +1024,7 @@ describe('CreateAccountModal gemini explicit cache upstream switch', () => {
     expect(wrapper.find('[data-testid="explicit-cache-upstream-section"]').exists()).toBe(true)
 
     await wrapper.get('[data-testid="explicit-cache-upstream-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="gemini-project-owner"]').setValue('123')
     await wrapper.get('[data-testid="explicit-cache-upstream-max-ttl"]').setValue('1800')
     await wrapper.get('form#create-account-form input[type="text"]').setValue('gemini upstream gateway')
     await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-upstream')
@@ -1034,6 +1035,7 @@ describe('CreateAccountModal gemini explicit cache upstream switch', () => {
     expect(createAccountMock.mock.calls[0]?.[0]?.credentials).toMatchObject({
       base_url: 'https://upstream.example.com',
       explicit_cache_upstream: true,
+      gemini_project_owner_key_id: '123',
       explicit_cache_upstream_max_ttl_seconds: 1800
     })
   })

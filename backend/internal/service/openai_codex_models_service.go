@@ -480,6 +480,16 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		}
 	}
 
+	if levels, defaultLevel := gemini4ThinkingLevels(modelID); len(levels) > 0 {
+		descriptor.DefaultReasoningLevel = &defaultLevel
+		descriptor.SupportedReasoningLevels = make([]configuredCodexReasoningLevel, 0, len(levels))
+		for _, level := range levels {
+			descriptor.SupportedReasoningLevels = append(descriptor.SupportedReasoningLevels, configuredCodexReasoningLevel{
+				Effort: level, Description: configuredCodexReasoningLevelDescription(level),
+			})
+		}
+	}
+
 	if isClaudeCodexModel(modelID) {
 		if claude.IsOpus55(modelID) || claude.IsSonnet55(modelID) || claude.IsHaiku55(modelID) {
 			descriptor.ContextWindow = 1_000_000

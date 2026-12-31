@@ -7,6 +7,13 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/outbound"
 )
 
+func validateAccountCredentials(credentials map[string]any) error {
+	if _, err := geminiProjectOwnerID(credentials); err != nil {
+		return err
+	}
+	return validateAccountOutboundURLs(credentials)
+}
+
 func validateAccountOutboundURLs(credentials map[string]any) error {
 	for key, value := range credentials {
 		if key == "base_url" || strings.HasSuffix(key, "_base_url") {

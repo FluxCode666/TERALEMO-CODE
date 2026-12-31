@@ -732,6 +732,18 @@ func TestDefaultPricingIncludesGemini36FlashRates(t *testing.T) {
 	}
 }
 
+func TestPricingService_Gemini4XHighUsesConfiguredPricing(t *testing.T) {
+	base := &LiteLLMModelPricing{InputCostPerToken: 1e-6}
+	tier := &LiteLLMModelPricing{InputCostPerToken: 2e-6}
+	svc := &PricingService{pricingData: map[string]*LiteLLMModelPricing{
+		"gemini-4-neon":           base,
+		"gemini-4-hydrogen":       base,
+		"gemini-4-hydrogen-xhigh": tier,
+	}}
+	require.Same(t, base, svc.GetIdentifiedModelPricing("models/gemini-4-neon-xhigh"))
+	require.Same(t, tier, svc.GetIdentifiedModelPricing("gemini-4-hydrogen-xhigh"))
+}
+
 func TestPricingService_Gemini4ArgonThinkingTiersUseBasePricing(t *testing.T) {
 	basePricing := &LiteLLMModelPricing{InputCostPerToken: 2e-6, OutputCostPerToken: 10e-6, CacheReadInputTokenCost: 0.1e-6}
 	cyberPricing := &LiteLLMModelPricing{InputCostPerToken: 4e-6, OutputCostPerToken: 20e-6, CacheReadInputTokenCost: 0.2e-6}

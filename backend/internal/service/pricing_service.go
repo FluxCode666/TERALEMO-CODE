@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1392,10 +1393,16 @@ func isAntigravityThinkingTierAlias(model string) bool {
 
 // normalizeGeminiThinkingTierAlias maps Antigravity's Gemini thinking-tier
 // model IDs to the public base model. The tier controls reasoning behavior, not
-// the published token rate, so this keeps -high/-low/-medium and -tiered
+// the published token rate, so this keeps fixed-level and -tiered
 // requests on the corresponding base model's price card.
 func normalizeGeminiThinkingTierAlias(model string) string {
-	for _, baseModel := range []string{"gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon"} {
+	if tier := geminiModelThinkingTier(model); tier != "" {
+		base := strings.TrimSuffix(model, "-"+tier)
+		if levels, _ := gemini4ThinkingLevels(base); len(levels) > 0 && (tier == "tiered" || slices.Contains(levels, tier)) {
+			return base
+		}
+	}
+	for _, baseModel := range []string{"gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"} {
 		for _, tier := range []string{"-high", "-low", "-medium", "-tiered"} {
 			if model == baseModel+tier {
 				return baseModel

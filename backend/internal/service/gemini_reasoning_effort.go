@@ -6,10 +6,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// extractGeminiReasoningEffortFromBody reads only an explicit level from the
-// forwarded Gemini request. A budget or an omitted level does not define a
-// billing level, even when the upstream model enables thinking by default.
-func extractGeminiReasoningEffortFromBody(body []byte) *string {
+func geminiNativeThinkingConfig(body []byte) gjson.Result {
 	config := gjson.GetBytes(body, "generationConfig")
 	if !config.Exists() {
 		config = gjson.GetBytes(body, "generation_config")
@@ -18,15 +15,35 @@ func extractGeminiReasoningEffortFromBody(body []byte) *string {
 	if !thinking.Exists() {
 		thinking = config.Get("thinking_config")
 	}
-	level := thinking.Get("thinkingLevel")
+	return thinking
+}
+
+// generateContent nests the level inside thinkingConfig. Interactions puts it
+// directly in generation_config. Only an explicit level sets a billing tier.
+func geminiExplicitThinkingLevel(config gjson.Result) *string {
+	level := config.Get("thinkingLevel")
 	if !level.Exists() {
-		level = thinking.Get("thinking_level")
+		level = config.Get("thinking_level")
 	}
 	effort := strings.ToLower(strings.TrimSpace(level.String()))
 	switch effort {
-	case "minimal", "low", "medium", "high":
+	case "minimal", "low", "medium", "high", "xhigh":
 		return &effort
 	default:
 		return nil
 	}
+}
+
+// ExtractGeminiReasoningEffortFromBody reads the explicit generateContent level for routing and usage.
+func ExtractGeminiReasoningEffortFromBody(body []byte) *string {
+	return geminiExplicitThinkingLevel(geminiNativeThinkingConfig(body))
+}
+
+// A fixed Gemini 4 variant carries its level in the upstream model ID. The
+// compatibility converter deliberately omits thinkingLevel for those models.
+func geminiCompatReasoningEffort(model string, config gjson.Result) *string {
+	if levels, _ := gemini4ThinkingLevels(model); len(levels) == 1 {
+		return &levels[0]
+	}
+	return geminiExplicitThinkingLevel(config)
 }

@@ -97,6 +97,7 @@ var ProviderSet = wire.NewSet(
 	ProvideVideoBillingReservationRepository,
 	NewBatchImageRepository,
 	NewGeminiCachedContentRepository,
+	NewGeminiAPIResourceRepository,
 	NewIdempotencyRepository,
 	NewUsageCleanupRepository,
 	NewDashboardAggregationRepository,

@@ -136,6 +136,7 @@ func ProvideGatewayHandler(
 	settingService *service.SettingService,
 	coordinator *securityaudit.Coordinator,
 	geminiCachedContentService *service.GeminiCachedContentService,
+	geminiResources *service.GeminiAPIResourceService,
 	enterpriseService *service.EnterpriseService,
 	virtualPoolReporter *service.VirtualPoolReporter,
 ) *GatewayHandler {
@@ -144,6 +145,7 @@ func ProvideGatewayHandler(
 		errorPassthroughService, contentModerationService, userMsgQueueService, cfg, settingService)
 	h.securityAuditCoordinator = coordinator
 	h.geminiCachedContentService = geminiCachedContentService
+	h.geminiResources = geminiResources
 	h.enterpriseIdentityReader = enterpriseService
 	h.virtualPoolReporter = virtualPoolReporter
 	return h

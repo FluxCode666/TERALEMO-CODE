@@ -28,6 +28,7 @@ func TestGeminiNativeReasoningPricingUsesExplicitForwardedLevel(t *testing.T) {
 			}{
 				{"high", map[string]any{"thinkingLevel": "high"}, "high", 2},
 				{"uppercase_high", map[string]any{"thinkingLevel": "HIGH"}, "high", 2},
+				{"neon_xhigh", map[string]any{"thinkingLevel": "XHIGH"}, "xhigh", 3},
 				{"snake_case_high", map[string]any{"thinking_level": "high"}, "high", 2},
 				{"minimal", map[string]any{"thinkingLevel": "minimal"}, "minimal", 1.1},
 				{"low", map[string]any{"thinkingLevel": "low"}, "low", 1.2},
@@ -41,7 +42,10 @@ func TestGeminiNativeReasoningPricingUsesExplicitForwardedLevel(t *testing.T) {
 					mode = "streaming"
 				}
 				t.Run(provider+"/"+mode+"/"+tc.name, func(t *testing.T) {
-					const model = "gemini-3.1-pro-high"
+					model := "gemini-3.1-pro-high"
+					if tc.name == "neon_xhigh" {
+						model = "gemini-4-neon"
+					}
 					request := map[string]any{
 						"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]string{"text": "hello"}}}},
 					}
@@ -77,6 +81,7 @@ func TestGeminiNativeReasoningPricingUsesExplicitForwardedLevel(t *testing.T) {
 					var result *ForwardResult
 					if provider == "antigravity" {
 						account = newAntigravityCompatAccount(AccountTypeOAuth)
+						account.Credentials["model_mapping"] = map[string]any{model: model}
 						svc := newAntigravityCompatService(config.GatewayConfig{}, upstream)
 						result, err = svc.ForwardGemini(context.Background(), c, account, model, action, stream, body, false)
 					} else {
@@ -120,7 +125,7 @@ func TestGeminiNativeReasoningPricingUsesExplicitForwardedLevel(t *testing.T) {
 						ModelPricing: []ChannelModelPricing{{
 							Models: []string{model}, BillingMode: BillingModeToken,
 							InputPrice: testPtrFloat64(0.05), OutputPrice: testPtrFloat64(0.1),
-							ReasoningEffortMultipliers: map[string]float64{"minimal": 1.1, "low": 1.2, "medium": 1.5, "high": 2},
+							ReasoningEffortMultipliers: map[string]float64{"minimal": 1.1, "low": 1.2, "medium": 1.5, "high": 2, "xhigh": 3},
 						}},
 					}}
 					require.NoError(t, billing.RecordUsage(context.Background(), &RecordUsageInput{

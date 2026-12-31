@@ -1,7 +1,7 @@
 package service
 
 import (
-	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
@@ -15,74 +15,26 @@ import (
 //
 // 这里在账号 model_mapping 没有为裸名配置显式条目、但配置了它的后缀变体时，
 // 按 thinkingConfig 自动挑一个变体：
-//   - thinkingLevel: "low" / "medium" / "high" → 同名后缀
+//   - thinkingLevel: 若账号提供对应档位变体（含 xhigh），优先使用同名后缀
 //   - thinkingBudget: -1（动态）→ high；0 → low；1..1024 → low；1025..8192 → medium；>8192 → high
 //   - 未携带 thinkingConfig → high（与 Gemini 3 系列默认开启动态思考一致）
 // 选中的后缀在映射表里不存在时按 high → medium → low → tiered 的顺序降级到存在的变体。
 // 显式映射（裸名本身在 model_mapping 里）始终优先，行为与现在完全一致。
 
-var geminiThinkingVariantSuffixes = []string{"-low", "-medium", "-high", "-tiered"}
-
-const (
-	geminiThinkingBudgetLowMax    = 1024
-	geminiThinkingBudgetMediumMax = 8192
-)
-
-type geminiThinkingConfigProbe struct {
-	GenerationConfig struct {
-		ThinkingConfig *struct {
-			ThinkingBudget *json.Number `json:"thinkingBudget"`
-			ThinkingLevel  string       `json:"thinkingLevel"`
-		} `json:"thinkingConfig"`
-	} `json:"generationConfig"`
-}
-
-// hasGeminiThinkingVariantSuffix 判断模型名是否已经带了思考深度后缀。
-func hasGeminiThinkingVariantSuffix(model string) bool {
-	for _, suffix := range geminiThinkingVariantSuffixes {
-		if strings.HasSuffix(model, suffix) {
-			return true
-		}
-	}
-	return false
-}
-
-// geminiThinkingLevelFromBody 从 Gemini 原生请求体推导期望的思考档位（low/medium/high）。
-// 解析失败或未携带 thinkingConfig 时返回 "high"。
 func geminiThinkingLevelFromBody(body []byte) string {
-	if len(body) == 0 {
+	config := geminiNativeThinkingConfig(body)
+	if level := geminiExplicitThinkingLevel(config); level != nil {
+		return *level
+	}
+	value := config.Get("thinkingBudget")
+	if !value.Exists() {
+		value = config.Get("thinking_budget")
+	}
+	budget, err := strconv.Atoi(value.String())
+	if err != nil || budget < 0 {
 		return "high"
 	}
-	var probe geminiThinkingConfigProbe
-	if err := json.Unmarshal(body, &probe); err != nil || probe.GenerationConfig.ThinkingConfig == nil {
-		return "high"
-	}
-	tc := probe.GenerationConfig.ThinkingConfig
-	switch strings.ToLower(strings.TrimSpace(tc.ThinkingLevel)) {
-	case "low":
-		return "low"
-	case "medium":
-		return "medium"
-	case "high":
-		return "high"
-	}
-	if tc.ThinkingBudget == nil {
-		return "high"
-	}
-	budget, err := tc.ThinkingBudget.Float64()
-	if err != nil {
-		return "high"
-	}
-	switch {
-	case budget < 0:
-		return "high" // -1 = 动态思考
-	case budget <= geminiThinkingBudgetLowMax:
-		return "low" // 含 0（关闭思考）：上游没有"无思考"变体，取最浅档，budget 本身仍原样透传
-	case budget <= geminiThinkingBudgetMediumMax:
-		return "medium"
-	default:
-		return "high"
-	}
+	return geminiLevelForBudget(budget)
 }
 
 // geminiThinkingLevelFromClaudeThinking 用 Claude Messages 协议的 thinking 配置推导档位，
@@ -95,17 +47,18 @@ func geminiThinkingLevelFromClaudeThinking(thinking *antigravity.ThinkingConfig)
 	if strings.EqualFold(strings.TrimSpace(thinking.Type), "disabled") {
 		return "low"
 	}
-	budget := thinking.BudgetTokens
-	switch {
-	case budget <= 0:
+	if thinking.BudgetTokens <= 0 {
 		return "high" // 动态思考 / 未指定预算
-	case budget <= geminiThinkingBudgetLowMax:
-		return "low"
-	case budget <= geminiThinkingBudgetMediumMax:
-		return "medium"
-	default:
-		return "high"
 	}
+	return geminiLevelForBudget(thinking.BudgetTokens)
+}
+
+// 桥接产生的 budget_tokens 无法区分 high 和 xhigh，Gemini 4 先看显式 effort。
+func geminiCompatVariantLevel(model string, intent claudeThinkingIntent, thinking *antigravity.ThinkingConfig) string {
+	if level, ok := gemini4CompatThinkingLevel(model, intent.level()); ok && level != "" {
+		return level
+	}
+	return geminiThinkingLevelFromClaudeThinking(thinking)
 }
 
 // resolveGeminiThinkingVariant 为裸 Gemini 模型名挑选账号映射表里存在的思考深度变体。
@@ -122,7 +75,7 @@ func resolveGeminiThinkingVariantForLevel(account *Account, requestedModel strin
 		return "", false
 	}
 	model := strings.TrimSpace(strings.TrimPrefix(requestedModel, "models/"))
-	if !strings.HasPrefix(model, "gemini-") || hasGeminiThinkingVariantSuffix(model) {
+	if !strings.HasPrefix(model, "gemini-") || geminiModelThinkingTier(model) != "" {
 		return "", false
 	}
 	mapping := account.GetModelMapping()
@@ -143,6 +96,9 @@ func resolveGeminiThinkingVariantForLevel(account *Account, requestedModel strin
 
 	if preferred == "" {
 		preferred = "high"
+	}
+	if preferred == "minimal" && mapping[model+"-minimal"] == "" {
+		preferred = "low"
 	}
 	order := []string{preferred}
 	for _, level := range []string{"high", "medium", "low", "tiered"} {

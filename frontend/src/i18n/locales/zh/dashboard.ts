@@ -211,6 +211,7 @@ export default {
       cliTabs: {
         claudeCode: 'Claude Code',
         geminiCli: 'Gemini CLI',
+        geminiApiCli: 'Gemini API CLI',
         codexCli: 'Codex CLI',
         codexCliWs: 'Codex CLI (WebSocket)',
         grokCli: 'Grok CLI',
@@ -235,6 +236,12 @@ export default {
           '将以下环境变量添加到您的终端配置文件或直接在终端中运行，以配置 Gemini CLI 访问。',
         modelComment: '如果你有 Gemini 3 权限可以填：gemini-3-pro-preview',
         note: '这些环境变量将在当前终端会话中生效。如需永久配置，请将其添加到 ~/.bashrc、~/.zshrc 或相应的配置文件中。'
+      },
+      geminiApi: {
+        description:
+          'gemini-api 是 Google 基于 Interactions API 的无状态命令行工具，与旧版 Gemini CLI 是两个不同的程序。先设置 API 密钥，再运行下方示例命令。',
+        serverUrlHint: '每条命令都要带 --server-url，填写网关根地址，不要加 /v1beta 或 /v1 后缀。',
+        note: '适用于 Gemini 分组中的 AI Studio API Key 和 AI Studio OAuth 账号。环境变量只在当前终端会话中生效；如需永久配置，请写入 ~/.bashrc、~/.zshrc 或系统环境变量。'
       },
       grok: {
         description:

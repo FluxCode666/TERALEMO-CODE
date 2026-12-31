@@ -1150,7 +1150,7 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 }
 
 func (s *CRSSyncService) updateExistingCRSAccount(ctx context.Context, account *Account, schedulableChanged bool) error {
-	if err := validateAccountOutboundURLs(account.Credentials); err != nil {
+	if err := validateAccountCredentials(account.Credentials); err != nil {
 		return err
 	}
 	if err := s.accountRepo.Update(ctx, account); err != nil {
@@ -1163,7 +1163,7 @@ func (s *CRSSyncService) updateExistingCRSAccount(ctx context.Context, account *
 }
 
 func (s *CRSSyncService) createCRSAccount(ctx context.Context, account *Account) error {
-	if err := validateAccountOutboundURLs(account.Credentials); err != nil {
+	if err := validateAccountCredentials(account.Credentials); err != nil {
 		return err
 	}
 	return s.accountRepo.Create(ctx, account)

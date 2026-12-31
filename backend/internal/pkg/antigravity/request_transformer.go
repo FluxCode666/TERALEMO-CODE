@@ -46,6 +46,8 @@ type TransformOptions struct {
 	// 为空时使用默认模板（包含 [IDENTITY_PATCH] 及 SYSTEM_PROMPT_BEGIN 标记）。
 	IdentityPatch string
 	EnableMCPXML  bool
+	// GeminiThinkingConfig replaces Claude's budget for models that use levels.
+	GeminiThinkingConfig *GeminiThinkingConfig
 }
 
 func DefaultTransformOptions() TransformOptions {
@@ -127,7 +129,9 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 
 	// 3. 构建 generationConfig
 	reqForConfig := claudeReq
-	if strippedThinking {
+	useLevel := opts.GeminiThinkingConfig != nil && targetModel == mappedModel && !strippedThinking
+	if strippedThinking || useLevel {
+		// Level-based requests must also skip Claude's budget-dependent max_tokens adjustment.
 		// If we had to downgrade thinking blocks to plain text due to missing/invalid signatures,
 		// disable upstream thinking mode to avoid signature/structure validation errors.
 		reqCopy := *claudeReq
@@ -140,6 +144,9 @@ func TransformClaudeToGeminiWithOptions(claudeReq *ClaudeRequest, projectID, map
 		reqForConfig = &reqCopy
 	}
 	generationConfig := buildGenerationConfig(reqForConfig)
+	if useLevel {
+		generationConfig.ThinkingConfig = opts.GeminiThinkingConfig
+	}
 
 	// 4. 构建 tools
 	tools := buildTools(claudeReq.Tools)

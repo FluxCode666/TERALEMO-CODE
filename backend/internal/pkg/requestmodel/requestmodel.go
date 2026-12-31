@@ -39,8 +39,15 @@ func IsLiveRequestRoute(routePath string) bool {
 	return liveRequestRoutes[strings.TrimSpace(routePath)]
 }
 
+// IsGeminiInteractionsRoute 报告该路由模板是否为 Gemini Interactions 入口：
+// 请求用顶层 model（模型交互）或顶层 agent（托管智能体交互）指定目标。
+func IsGeminiInteractionsRoute(routePath string) bool {
+	return strings.TrimSpace(routePath) == "/v1beta/interactions"
+}
+
 // FromBodyCandidates 按入口返回所有可被下游解析器绑定的模型值：
-// Live 入口取 session 候选（为空回落顶层候选），其余入口取顶层候选
+// Live 入口取 session 候选（为空回落顶层候选），Gemini Interactions 入口取顶层
+// model 与 agent 的全部候选（model 在前），其余入口取顶层候选
 // （为空回落 session 候选）。候选包含重复键、大小写变体的全部出现。
 func FromBodyCandidates(routePath, contentType string, body []byte) []string {
 	var topLevel, session []string
@@ -50,6 +57,8 @@ func FromBodyCandidates(routePath, contentType string, body []byte) []string {
 		models, sessions := multipartModelCandidates(contentType, body)
 		topLevel = models
 		session = sessionModelCandidates(sessions)
+	} else if IsGeminiInteractionsRoute(routePath) {
+		return append(jsonModelCandidates(body), jsonStringCandidates(body, "agent")...)
 	} else {
 		topLevel = jsonModelCandidates(body)
 		session = jsonSessionModelCandidates(body)
@@ -97,10 +106,13 @@ func JSONModelPath(body []byte) (string, string) {
 }
 
 // JSONModelPathForRoute 按入口返回合成路由改写应写入的模型路径：Live 入口
-// session.model 优先，其余入口顶层 model 优先。
+// session.model 优先，Gemini Interactions 入口取顶层 model 或 agent，其余入口顶层 model 优先。
 func JSONModelPathForRoute(routePath string, body []byte) (string, string) {
 	if IsLiveRequestRoute(routePath) {
 		return jsonModelWithPaths(body, []string{"session.model", "model"})
+	}
+	if IsGeminiInteractionsRoute(routePath) {
+		return jsonModelWithPaths(body, []string{"model", "agent"})
 	}
 	return jsonModelWithPaths(body, []string{"model", "session.model"})
 }
@@ -121,9 +133,14 @@ func jsonModelWithPaths(body []byte, paths []string) (string, string) {
 // jsonModelCandidates 返回顶层所有键名大小写不敏感等于 "model" 的字符串值，
 // 按出现顺序保留重复（覆盖 gjson 首 matches 与 encoding/json 末值绑定两类解析器）。
 func jsonModelCandidates(body []byte) []string {
+	return jsonStringCandidates(body, "model")
+}
+
+// jsonStringCandidates 返回顶层所有键名大小写不敏感等于 field 的非空字符串值，规则同 jsonModelCandidates。
+func jsonStringCandidates(body []byte, field string) []string {
 	var out []string
 	gjson.ParseBytes(body).ForEach(func(key, value gjson.Result) bool {
-		if value.Type == gjson.String && strings.EqualFold(key.String(), "model") {
+		if value.Type == gjson.String && strings.EqualFold(key.String(), field) {
 			if trimmed := strings.TrimSpace(value.String()); trimmed != "" {
 				out = append(out, trimmed)
 			}

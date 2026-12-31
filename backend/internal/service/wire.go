@@ -681,6 +681,14 @@ func ProvideIdempotencyCleanupService(repo IdempotencyRepository, cfg *config.Co
 	return svc
 }
 
+// ProvideGeminiAPIResourceService starts the upload cleanup and interaction settlement worker.
+func ProvideGeminiAPIResourceService(repo GeminiAPIResourceRepository, compat *GeminiMessagesCompatService, gateway *GatewayService, keys *APIKeyService) *GeminiAPIResourceService {
+	svc := NewGeminiAPIResourceService(repo, compat)
+	svc.gateway, svc.keys = gateway, keys
+	svc.Start()
+	return svc
+}
+
 // ProvideGeminiCachedContentService creates GeminiCachedContentService and starts its mutation recovery loop.
 func ProvideGeminiCachedContentService(repo GeminiCachedContentRepository, compat *GeminiMessagesCompatService, cfg *config.Config) *GeminiCachedContentService {
 	svc := NewGeminiCachedContentService(repo, compat, cfg)
@@ -969,6 +977,7 @@ var ProviderSet = wire.NewSet(
 	wire.Bind(new(GrokOAuthTokenService), new(*GrokOAuthService)),
 	NewGeminiOAuthService,
 	ProvideGeminiCachedContentService,
+	ProvideGeminiAPIResourceService,
 	NewGeminiQuotaService,
 	NewCompositeTokenCacheInvalidator,
 	wire.Bind(new(TokenCacheInvalidator), new(*CompositeTokenCacheInvalidator)),

@@ -87,7 +87,7 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 		return
 	}
 
-	res, err := h.geminiCompatService.ForwardListModels(c.Request.Context(), account)
+	res, err := h.geminiCompatService.ForwardListModelsWithQuery(c.Request.Context(), account, c.Query("pageSize"), c.Query("pageToken"))
 	if err != nil {
 		googleError(c, http.StatusBadGateway, err.Error())
 		return
@@ -96,7 +96,7 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 		c.JSON(http.StatusOK, gemini.ModelsListResponse{Models: filterGeminiModels(mergeGeminiModelLists(gemini.DefaultModels(), agModels))})
 		return
 	}
-	if res.StatusCode == http.StatusOK && len(agModels) > 0 {
+	if res.StatusCode == http.StatusOK && len(agModels) > 0 && strings.TrimSpace(c.Query("pageToken")) == "" {
 		if merged, ok := appendUpstreamGeminiModels(res.Body, agModels); ok {
 			res.Body = merged
 		}
@@ -374,6 +374,9 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 
 	if channelMapping.Mapped {
 		modelName = channelMapping.MappedModel
+	}
+	if effort := service.ExtractGeminiReasoningEffortFromBody(body); effort != nil {
+		c.Request = c.Request.WithContext(service.WithRequestedReasoningEffort(c.Request.Context(), *effort))
 	}
 
 	// 引用显式缓存的请求只能发往持有该缓存的账号，且不参与会话粘性与换号。

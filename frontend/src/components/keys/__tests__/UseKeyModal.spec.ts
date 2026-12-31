@@ -96,6 +96,79 @@ describe('UseKeyModal', () => {
     expect(wrapper.find('pre code').text()).toContain('ANTHROPIC_BASE_URL')
   })
 
+  describe('gemini-api CLI', () => {
+    const openGeminiApiTab = async (baseUrl: string) => {
+      const wrapper = mount(UseKeyModal, {
+        props: { show: true, apiKey: 'sk-gemini-test', baseUrl, platform: 'gemini' },
+        global: {
+          stubs: {
+            BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+            Icon: { template: '<span />' }
+          }
+        }
+      })
+      const tab = wrapper.find('nav[aria-label="Client"]').findAll('button').find(
+        (button) => button.text() === 'keys.useKeyModal.cliTabs.geminiApiCli'
+      )
+      await tab!.trigger('click')
+      const snippets = () => wrapper.findAll('pre code').map((code) => code.text())
+      return { wrapper, snippets }
+    }
+
+    it('adds the tab next to the legacy Gemini CLI, which stays the default', () => {
+      const wrapper = mount(UseKeyModal, {
+        props: { show: true, apiKey: 'sk-gemini-test', baseUrl: 'https://example.com', platform: 'gemini' },
+        global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+      })
+
+      expect(wrapper.find('nav[aria-label="Client"]').findAll('button').map((button) => button.text())).toEqual([
+        'keys.useKeyModal.cliTabs.geminiCli',
+        'keys.useKeyModal.cliTabs.geminiApiCli',
+        'keys.useKeyModal.cliTabs.codexCli',
+        'keys.useKeyModal.cliTabs.opencode'
+      ])
+      expect(wrapper.text()).toContain('keys.useKeyModal.gemini.description')
+      expect(wrapper.find('pre code').text()).toContain('export GOOGLE_GEMINI_BASE_URL="https://example.com"')
+    })
+
+    it('renders the key and example commands for each shell', async () => {
+      const { wrapper, snippets } = await openGeminiApiTab('https://example.com')
+      const commands = [
+        'gemini-api models list --server-url "https://example.com"',
+        'gemini-api generate "Explain consistent hashing in three sentences." --server-url "https://example.com"',
+        'gemini-api image "A friendly robot mascot" --out ./assets/ --server-url "https://example.com"',
+        'gemini-api files upload ./report.pdf --server-url "https://example.com"'
+      ].join('\n')
+
+      for (const [shell, envLine] of [
+        ['macOS / Linux', 'export GEMINI_API_KEY="YOUR_API_KEY"'],
+        ['Windows CMD', 'set GEMINI_API_KEY=YOUR_API_KEY'],
+        ['PowerShell', '$env:GEMINI_API_KEY="YOUR_API_KEY"']
+      ]) {
+        await wrapper.findAll('button').find((button) => button.text() === shell)!.trigger('click')
+        expect(snippets()).toEqual([envLine, commands])
+      }
+
+      expect(wrapper.text()).not.toContain('GOOGLE_GEMINI_BASE_URL')
+      expect(wrapper.text()).toContain('keys.useKeyModal.geminiApi.description')
+      expect(wrapper.text()).toContain('keys.useKeyModal.geminiApi.serverUrlHint')
+      expect(wrapper.text()).toContain('keys.useKeyModal.geminiApi.note')
+    })
+
+    it.each([
+      ['https://example.com/', 'https://example.com'],
+      ['https://example.com/v1', 'https://example.com'],
+      ['https://example.com/v1/', 'https://example.com'],
+      ['https://example.com/v1beta', 'https://example.com'],
+      ['https://example.com/v1beta/', 'https://example.com'],
+      ['http://localhost:8080/gateway/v1beta', 'http://localhost:8080/gateway']
+    ])('strips the version suffix from %s', async (baseUrl, serverUrl) => {
+      const { snippets } = await openGeminiApiTab(baseUrl)
+      const urls = [...snippets()[1]!.matchAll(/--server-url "([^"]*)"/g)].map((match) => match[1])
+      expect(urls).toEqual([serverUrl, serverUrl, serverUrl, serverUrl])
+    })
+  })
+
   it('omits the attribution override from every standard Claude Code setup form', async () => {
     const wrapper = mount(UseKeyModal, {
       props: {

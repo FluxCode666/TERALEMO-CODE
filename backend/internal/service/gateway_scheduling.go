@@ -1164,7 +1164,7 @@ func (s *GatewayService) isAccountSchedulableForModelSelection(ctx context.Conte
 	if account == nil {
 		return false
 	}
-	return account.IsSchedulableForModelWithContext(ctx, requestedModel)
+	return geminiProjectAllowsKey(ctx, account) && account.IsSchedulableForModelWithContext(ctx, requestedModel)
 }
 
 // isAccountInGroup checks if the account belongs to the specified group.
@@ -2626,8 +2626,19 @@ func (s *GatewayService) isModelSupportedByAccountWithContext(ctx context.Contex
 		}
 		// 使用与转发阶段一致的映射逻辑：自定义映射优先 → 默认映射兜底
 		mapped := mapAntigravityModel(account, requestedModel)
+		// Some Gemini 4 accounts advertise only fixed variants. Require an actual
+		// mapping for the requested tier before admitting the bare name.
 		if mapped == "" {
-			return false
+			effort := RequestedReasoningEffortFromContext(ctx)
+			if account.Type != AccountTypeOAuth || effort == nil {
+				return false
+			}
+			level, known := gemini4CompatThinkingLevel(requestedModel, *effort)
+			if !known {
+				return false
+			}
+			_, matched := resolveGeminiThinkingVariantForLevel(account, requestedModel, level)
+			return matched
 		}
 		// 应用 thinking 后缀后检查最终模型是否在账号映射中
 		if enabled, ok := ThinkingEnabledFromContext(ctx); ok {

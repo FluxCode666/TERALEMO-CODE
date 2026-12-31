@@ -956,7 +956,7 @@ func filterSchedulerCredentials(credentials map[string]any) map[string]any {
 	}
 	// Candidate-list admission evaluates the account override before hydrating
 	// the full account. Dropping it silently falls back to the platform threshold.
-	keys := []string{"model_mapping", "compact_model_mapping", "api_key", "project_id", "oauth_type", "plan_type", "account_scheduling_threshold",
+	keys := []string{"model_mapping", "compact_model_mapping", "api_key", "project_id", "oauth_type", "gemini_project_owner_key_id", "plan_type", "account_scheduling_threshold",
 		// Endpoint admission runs on this projection before loading full credentials.
 		// Keep protocol/capability declarations so video accounts do not default to
 		// Seedance, image accounts retain their model/pricing capabilities, and

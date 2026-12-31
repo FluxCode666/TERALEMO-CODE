@@ -75,6 +75,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		&service.UsageCleanupService{},
 		idempotencyCleanupSvc,
 		service.NewGeminiCachedContentService(nil, nil, cfg),
+		service.NewGeminiAPIResourceService(nil, nil),
 		&service.BatchImageCleanupService{},
 		nil, // batchImageWorker
 		pricingSvc,
