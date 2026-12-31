@@ -63,6 +63,18 @@ func buildOpenAIResponsesURLForPlatform(platform string, base string) string {
 	return buildOpenAIResponsesURL(base)
 }
 
+func isOfficialOpenAIAPIKeyAccount(account *Account) bool {
+	if account == nil || !account.IsOpenAIApiKey() {
+		return false
+	}
+	baseURL := strings.TrimSpace(account.GetCredential("base_url"))
+	return baseURL == "" || isOfficialOpenAIModelsBaseURL(baseURL)
+}
+
+func shouldAdaptOpenAIResponsesClientToolsForAccount(account *Account) bool {
+	return account != nil && account.IsOpenAIApiKey() && !isOfficialOpenAIAPIKeyAccount(account)
+}
+
 func shouldPreserveOpenAIResponsesNoneReasoningEffort(account *Account) bool {
 	if account == nil {
 		return false
@@ -73,11 +85,7 @@ func shouldPreserveOpenAIResponsesNoneReasoningEffort(account *Account) bool {
 	if account.IsOpenAIOAuthLike() {
 		return true
 	}
-	if !account.IsOpenAIApiKey() {
-		return false
-	}
-	baseURL := strings.TrimSpace(account.GetCredential("base_url"))
-	return baseURL == "" || isOfficialOpenAIModelsBaseURL(baseURL)
+	return isOfficialOpenAIAPIKeyAccount(account)
 }
 
 // Codex 0.149.0 needs a single advertised effort to directly select a visible
@@ -432,7 +440,7 @@ func sanitizeEncryptedReasoningInputItem(item any) (next any, changed bool, keep
 
 	itemType, _ := inputItem["type"].(string)
 	switch strings.TrimSpace(itemType) {
-	case "compaction", "compaction_summary":
+	case "compaction", "compaction_summary", "context_compaction":
 		if _, encrypted := inputItem["encrypted_content"]; encrypted {
 			return nil, true, false
 		}
@@ -992,6 +1000,10 @@ func (s *OpenAIGatewayService) replaceModelInResponseBody(body []byte, fromModel
 func getOpenAIReasoningEffortFromReqBody(reqBody map[string]any, requestedModel string) (value string, present bool) {
 	if reqBody == nil {
 		return "", false
+	}
+
+	if effort, updated := latestResponsesInputEffortFromMap(reqBody, recognizedResponsesEffort); updated {
+		return normalizeOpenAIReasoningEffortForModel(effort, requestedModel), true
 	}
 
 	// Primary: reasoning.effort
@@ -1713,12 +1725,135 @@ func isOpenAICodexModel(model string) bool {
 	return strings.Contains(strings.ToLower(strings.TrimSpace(model)), "codex")
 }
 
+const responsesConfigurationUpdate = "configuration_update"
+
+func jsonMayEscapePlainASCII(body []byte) bool {
+	for i := 0; ; {
+		j := bytes.IndexByte(body[i:], '\\')
+		if j < 0 {
+			return false
+		}
+		next := i + j + 1
+		if next >= len(body) {
+			return true
+		}
+		if body[next] != 'u' {
+			i = next + 1
+			continue
+		}
+		if next+5 > len(body) {
+			return true
+		}
+		var r rune
+		valid := true
+		for _, c := range body[next+1 : next+5] {
+			switch {
+			case c >= '0' && c <= '9':
+				r = r<<4 | rune(c-'0')
+			case c >= 'a' && c <= 'f':
+				r = r<<4 | rune(c-'a'+10)
+			case c >= 'A' && c <= 'F':
+				r = r<<4 | rune(c-'A'+10)
+			default:
+				valid = false
+			}
+		}
+		if !valid {
+			return true
+		}
+		if r >= 0x20 && r < 0x7f {
+			switch r {
+			case '"', '\\', '<', '>', '&', '\'':
+			default:
+				return true
+			}
+		}
+		i = next + 5
+	}
+}
+
+func recognizedResponsesEffort(effort string) bool {
+	return normalizeReasoningEffortMappingSource(effort) != ""
+}
+
+// Codex uses disabled for Persistent. The SDK can omit effort or set it to
+// null. Both override a cached effort without selecting a billable level.
+func responsesConfigurationEffort(item gjson.Result) (string, bool) {
+	field := item.Get("reasoning.effort")
+	if field.Type == gjson.Null {
+		return "", item.Get("reasoning.experimental.persistent").IsObject()
+	}
+	effort := strings.TrimSpace(field.Str)
+	if strings.EqualFold(effort, "disabled") {
+		return "", true
+	}
+	return effort, effort != ""
+}
+
+// Responses clients can pin the top-level effort for prompt caching and append
+// configuration_update items across turns. Return the index of the latest
+// matching update so policy rewrites only the active turn without mutating the
+// cached prefix, and usage recording reads the same effective value.
+func latestResponsesInputEffort(body []byte, accept func(string) bool) (int, string) {
+	if len(body) == 0 || (!bytes.Contains(body, []byte(responsesConfigurationUpdate)) && !jsonMayEscapePlainASCII(body)) {
+		return -1, ""
+	}
+	input := parseRawJSONView(body).Get("input")
+	if !input.IsArray() {
+		return -1, ""
+	}
+	idx, lastIdx := 0, -1
+	var latest string
+	input.ForEach(func(_, item gjson.Result) bool {
+		curIdx := idx
+		idx++
+		if item.Get("type").Str != responsesConfigurationUpdate {
+			return true
+		}
+		effort, updated := responsesConfigurationEffort(item)
+		if updated && (effort == "" || accept == nil || accept(effort)) {
+			lastIdx = curIdx
+			latest = effort
+		}
+		return true
+	})
+	return lastIdx, latest
+}
+
+func latestResponsesInputEffortFromMap(reqBody map[string]any, accept func(string) bool) (string, bool) {
+	items, _ := reqBody["input"].([]any)
+	for i := len(items) - 1; i >= 0; i-- {
+		item, _ := items[i].(map[string]any)
+		if item["type"] != responsesConfigurationUpdate {
+			continue
+		}
+		reasoning, _ := item["reasoning"].(map[string]any)
+		raw, _ := reasoning["effort"].(string)
+		effort := strings.TrimSpace(raw)
+		experimental, _ := reasoning["experimental"].(map[string]any)
+		_, persistent := experimental["persistent"].(map[string]any)
+		if strings.EqualFold(effort, "disabled") || (reasoning["effort"] == nil && persistent) {
+			return "", true
+		}
+		if effort != "" && (accept == nil || accept(effort)) {
+			return effort, true
+		}
+	}
+	return "", false
+}
+
 // extractOpenAIReasoningEffortFromBody 按优先级传入模型候选（如 upstreamModel,
 // billingModel, originalModel）：显式 effort 的模型归一化（max 保留判定）用第一个
 // 非空候选；body 未携带 effort 时的模型后缀推导依次尝试每个候选——OAuth 的
 // normalizeCodexModel 会剥掉 upstreamModel 的 effort 后缀，只有原始模型名还留着。
 func extractOpenAIReasoningEffortFromBody(body []byte, modelCandidates ...string) *string {
-	reasoningEffort := strings.TrimSpace(gjson.GetBytes(body, "reasoning.effort").String())
+	idx, reasoningEffort := latestResponsesInputEffort(body, recognizedResponsesEffort)
+	if idx >= 0 && reasoningEffort == "" {
+		return nil
+	}
+	if idx < 0 {
+		reasoningEffort = strings.TrimSpace(gjson.GetBytes(body, "reasoning.effort").String())
+	}
 	if reasoningEffort == "" {
 		reasoningEffort = strings.TrimSpace(gjson.GetBytes(body, "reasoning_effort").String())
 	}
@@ -1737,7 +1872,7 @@ func extractOpenAIReasoningEffortFromBody(body []byte, modelCandidates ...string
 	return &value
 }
 
-func explicitRequestedReasoningEffortFromBody(body []byte) string {
+func topLevelRequestedReasoningEffortFromBody(body []byte) string {
 	raw := strings.TrimSpace(gjson.GetBytes(body, "reasoning.effort").String())
 	if raw == "" {
 		raw = strings.TrimSpace(gjson.GetBytes(body, "reasoning_effort").String())
@@ -1753,7 +1888,14 @@ func explicitRequestedReasoningEffortFromBody(body []byte) string {
 // Empty or unknown values return nil. "max" is preserved even for models that
 // later persist "xhigh".
 func CanonicalRequestedReasoningEffort(body []byte, modelCandidates ...string) *string {
-	if raw := explicitRequestedReasoningEffortFromBody(body); raw != "" {
+	if idx, latest := latestResponsesInputEffort(body, recognizedResponsesEffort); idx >= 0 {
+		canonical := normalizeReasoningEffortMappingSource(latest)
+		if canonical == "" {
+			return nil
+		}
+		return &canonical
+	}
+	if raw := topLevelRequestedReasoningEffortFromBody(body); raw != "" {
 		canonical := NormalizeMaxReasoningEffort(raw)
 		if canonical == "" {
 			return nil
@@ -2525,6 +2667,13 @@ func extractOpenAIReasoningEffort(reqBody map[string]any, modelCandidates ...str
 func CanonicalRequestedReasoningEffortFromReqBody(reqBody map[string]any, modelCandidates ...string) *string {
 	if reqBody == nil {
 		return CanonicalRequestedReasoningEffort(nil, modelCandidates...)
+	}
+	if raw, updated := latestResponsesInputEffortFromMap(reqBody, recognizedResponsesEffort); updated {
+		canonical := normalizeReasoningEffortMappingSource(raw)
+		if canonical == "" {
+			return nil
+		}
+		return &canonical
 	}
 	raw := ""
 	if reasoning, ok := reqBody["reasoning"].(map[string]any); ok {

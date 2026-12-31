@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
@@ -25,6 +26,14 @@ func TestCanonicalRequestedReasoningEffort(t *testing.T) {
 	require.Equal(t, "high", *claude)
 
 	require.Nil(t, CanonicalRequestedReasoningEffort([]byte(`{"model":"gpt-5.4"}`), "gpt-5.4"))
+	require.Nil(t, CanonicalRequestedReasoningEffort([]byte(`{"model":"gpt-5.4","reasoning":{"effort":"none"}}`), "gpt-5.4"))
+	require.Nil(t, CanonicalRequestedReasoningEffortFromReqBody(map[string]any{"model": "gpt-5.4", "reasoning": map[string]any{"effort": "none"}}, "gpt-5.4"))
+	noneUpdate := CanonicalRequestedReasoningEffort([]byte(`{"model":"gpt-5.4","reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"none"}}]}`), "gpt-5.4")
+	require.NotNil(t, noneUpdate)
+	require.Equal(t, "none", *noneUpdate)
+	noneUpdateMap := CanonicalRequestedReasoningEffortFromReqBody(map[string]any{"model": "gpt-5.4", "reasoning": map[string]any{"effort": "low"}, "input": []any{map[string]any{"type": "configuration_update", "reasoning": map[string]any{"effort": "none"}}}}, "gpt-5.4")
+	require.NotNil(t, noneUpdateMap)
+	require.Equal(t, "none", *noneUpdateMap)
 }
 
 func TestRequestedReasoningEffortContext(t *testing.T) {
@@ -523,4 +532,177 @@ func TestReasoningEffortMappingDeniedError(t *testing.T) {
 	require.True(t, IsReasoningEffortPolicyDenied(&ReasoningEffortOverLimitError{Requested: "max", Max: "low"}))
 	require.False(t, IsReasoningEffortPolicyDenied(nil))
 	require.False(t, IsReasoningEffortPolicyDenied(context.Canceled))
+}
+
+func TestApplyReasoningEffortPolicyPersistentConfigurationUpdate(t *testing.T) {
+	const history = `{"type":"configuration_update","reasoning":{"effort":"high"}},`
+	const other = `{"type":"configuration_update","text":{"format":{"type":"text"}}},{"type":"configuration_update","tools":{"replace":[]}}`
+	for _, tc := range []struct{ name, pin, reasoning string }{
+		{"disabled", `"reasoning":{"effort":"disabled"},`, `{"effort":"disabled"}`},
+		{"persistent", "", `{"experimental":{"persistent":{"deadline":"24h"}}}`},
+		{"persistent_null", "", `{"effort":null,"experimental":{"persistent":{"deadline":"24h"}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"gpt-5.4",` + tc.pin + `"tools":[{"type":"clock"}],"input":[` + history +
+				`{"role":"user","content":"continue"},{"type":"configuration_update","reasoning":` + tc.reasoning + `},` + other + `]}`)
+			for _, mode := range []string{ReasoningEffortOverLimitDeny, ReasoningEffortOverLimitDowngrade} {
+				out, changed, err := ApplyReasoningEffortPolicy(body, "medium", nil, mode)
+				require.NoError(t, err)
+				require.False(t, changed)
+				require.Equal(t, body, out)
+			}
+			out, changed, err := ApplyReasoningEffortPolicy(body, "", []ReasoningEffortMapping{{From: "high", To: "low"}}, "")
+			require.NoError(t, err)
+			require.False(t, changed)
+			require.Equal(t, body, out)
+			var request map[string]any
+			require.NoError(t, json.Unmarshal(body, &request))
+			require.Nil(t, CanonicalRequestedReasoningEffort(body, "gpt-5.4"))
+			require.Nil(t, CanonicalRequestedReasoningEffortFromReqBody(request, "gpt-5.4"))
+			require.Nil(t, extractOpenAIReasoningEffortFromBody(body, "gpt-5.4"))
+			require.Nil(t, extractOpenAIReasoningEffort(request, "gpt-5.4"))
+		})
+	}
+	// A top-level effort stays subject to the group limit, so appending a
+	// Persistent update cannot lift it.
+	pinned := []byte(`{"model":"gpt-5.4","reasoning":{"effort":"high"},"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
+	_, _, err := ApplyReasoningEffortPolicy(pinned, "medium", nil, ReasoningEffortOverLimitDeny)
+	require.ErrorAs(t, err, new(*ReasoningEffortOverLimitError))
+	capped, changed, err := ApplyReasoningEffortPolicy(pinned, "medium", nil, ReasoningEffortOverLimitDowngrade)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "medium", gjson.GetBytes(capped, "reasoning.effort").String())
+	require.Equal(t, "disabled", gjson.GetBytes(capped, "input.0.reasoning.effort").String())
+	require.Nil(t, extractOpenAIReasoningEffortFromBody(capped, "gpt-5.4"))
+
+	for _, earlier := range []string{"", `{"type":"configuration_update","reasoning":{"effort":"disabled"}},`} {
+		body := []byte(`{"input":[` + earlier + history + other + `]}`)
+		_, _, err := ApplyReasoningEffortPolicy(body, "medium", nil, ReasoningEffortOverLimitDeny)
+		require.ErrorAs(t, err, new(*ReasoningEffortOverLimitError))
+		require.Equal(t, "high", optionalStringValue(CanonicalRequestedReasoningEffort(body)))
+	}
+}
+
+func TestApplyGrokConfigurationUpdatesPersistentReplacesPreviousEffort(t *testing.T) {
+	const update = `{"type":"configuration_update","reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}`
+	for _, history := range []string{"", `{"type":"configuration_update","reasoning":{"effort":"high"}},`} {
+		out, err := applyGrokConfigurationUpdates([]byte(`{"input":[` + history + update + `,{"role":"user","content":"continue"}]}`))
+		require.NoError(t, err)
+		require.JSONEq(t, `{"input":[{"role":"user","content":"continue"}]}`, string(out))
+	}
+}
+
+func TestApplyReasoningEffortPolicyConfigurationUpdateAndUsageRecording(t *testing.T) {
+	t.Parallel()
+
+	t.Run("downgrade_only_mutates_latest_recognized_update_preserving_prefix", func(t *testing.T) {
+		body := []byte(`{
+			"model":"gpt-5.4",
+			"reasoning":{"effort":"low"},
+			"input":[
+				{"type":"configuration_update","reasoning":{"effort":"high"}},
+				{"type":"message","role":"user","content":"turn 1"},
+				{"type":"configuration_update","reasoning":{"effort":"max"}},
+				{"type":"configuration_update","reasoning":{"effort":"unrecognized_value"}},
+				{"type":"message","role":"user","content":"turn 2"}
+			]
+		}`)
+
+		reqEffort := CanonicalRequestedReasoningEffort(body, "gpt-5.4")
+		require.NotNil(t, reqEffort)
+		require.Equal(t, "max", *reqEffort)
+
+		capped, changed, err := ApplyReasoningEffortPolicy(body, "medium", nil, ReasoningEffortOverLimitDowngrade)
+		require.NoError(t, err)
+		require.True(t, changed)
+		// Earlier update in cached prefix must remain intact; only active update is capped.
+		require.Equal(t, "high", gjson.GetBytes(capped, "input.0.reasoning.effort").String())
+		require.Equal(t, "medium", gjson.GetBytes(capped, "input.2.reasoning.effort").String())
+		require.Equal(t, "unrecognized_value", gjson.GetBytes(capped, "input.3.reasoning.effort").String())
+
+		effective := extractOpenAIReasoningEffortFromBody(capped, "gpt-5.4")
+		require.NotNil(t, effective)
+		require.Equal(t, "medium", *effective)
+	})
+
+	t.Run("deny_ignores_superseded_historical_update_and_rejects_active_over_limit", func(t *testing.T) {
+		compliantTurn := []byte(`{
+			"model":"gpt-5.4",
+			"input":[
+				{"type":"configuration_update","reasoning":{"effort":"max"}},
+				{"type":"configuration_update","reasoning":{"effort":"low"}}
+			]
+		}`)
+		out, changed, err := ApplyReasoningEffortPolicy(compliantTurn, "medium", nil, ReasoningEffortOverLimitDeny)
+		require.NoError(t, err)
+		require.False(t, changed)
+		require.Equal(t, string(compliantTurn), string(out))
+		effective := extractOpenAIReasoningEffortFromBody(out, "gpt-5.4")
+		require.NotNil(t, effective)
+		require.Equal(t, "low", *effective)
+
+		overLimitTurn := []byte(`{
+			"model":"gpt-5.4",
+			"input":[
+				{"type":"configuration_update","reasoning":{"effort":"low"}},
+				{"type":"configuration_update","reasoning":{"effort":"xhigh"}}
+			]
+		}`)
+		_, changed, err = ApplyReasoningEffortPolicy(overLimitTurn, "medium", nil, ReasoningEffortOverLimitDeny)
+		require.Error(t, err)
+		require.False(t, changed)
+		var overLimitErr *ReasoningEffortOverLimitError
+		require.ErrorAs(t, err, &overLimitErr)
+		require.Equal(t, "xhigh", overLimitErr.Requested)
+		require.Equal(t, "medium", overLimitErr.Max)
+	})
+
+	t.Run("mapping_rewrite_and_deny_apply_to_active_configuration_update", func(t *testing.T) {
+		body := []byte(`{
+			"model":"gpt-5.4",
+			"input":[{"type":"configuration_update","reasoning":{"effort":"high"}}]
+		}`)
+		mapped, changed, err := ApplyReasoningEffortPolicy(
+			body, "",
+			[]ReasoningEffortMapping{{From: "high", To: "low"}},
+			ReasoningEffortOverLimitDowngrade,
+		)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.Equal(t, "low", gjson.GetBytes(mapped, "input.0.reasoning.effort").String())
+		require.Equal(t, "low", *extractOpenAIReasoningEffortFromBody(mapped, "gpt-5.4"))
+
+		_, changed, err = ApplyReasoningEffortPolicy(
+			body, "",
+			[]ReasoningEffortMapping{{From: "high", To: ReasoningEffortMappingDeny}},
+			ReasoningEffortOverLimitDowngrade,
+		)
+		require.Error(t, err)
+		require.False(t, changed)
+		var deniedErr *ReasoningEffortMappingDeniedError
+		require.ErrorAs(t, err, &deniedErr)
+		require.Equal(t, "high", deniedErr.Requested)
+	})
+
+	t.Run("decoded_map_helpers_match_byte_helpers_and_leave_chat_messages_unaffected", func(t *testing.T) {
+		reqMap := map[string]any{
+			"model":     "gpt-5.4",
+			"reasoning": map[string]any{"effort": "low"},
+			"input": []any{
+				map[string]any{"type": "configuration_update", "reasoning": map[string]any{"effort": "high"}},
+				map[string]any{"type": "configuration_update", "reasoning": map[string]any{"effort": "xhigh"}},
+			},
+		}
+		got := extractOpenAIReasoningEffort(reqMap, "gpt-5.4")
+		require.NotNil(t, got)
+		require.Equal(t, "xhigh", *got)
+		reqGot := CanonicalRequestedReasoningEffortFromReqBody(reqMap, "gpt-5.4")
+		require.NotNil(t, reqGot)
+		require.Equal(t, "xhigh", *reqGot)
+
+		chatBody := []byte(`{"model":"gpt-5.4","reasoning_effort":"medium","messages":[{"role":"user","content":"configuration_update"}]}`)
+		require.Equal(t, "medium", *extractOpenAIReasoningEffortFromBody(chatBody, "gpt-5.4"))
+		messagesBody := []byte(`{"model":"claude-sonnet-4","output_config":{"effort":"high"},"messages":[{"role":"user","content":"configuration_update"}]}`)
+		require.Equal(t, "high", *CanonicalRequestedReasoningEffort(messagesBody, "claude-sonnet-4"))
+	})
 }

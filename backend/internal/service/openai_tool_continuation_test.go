@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestNeedsToolContinuationSignals(t *testing.T) {
@@ -28,12 +29,46 @@ func TestNeedsToolContinuationSignals(t *testing.T) {
 		{name: "tool_choice", body: map[string]any{"tool_choice": "auto"}, want: true},
 		{name: "tool_choice_object", body: map[string]any{"tool_choice": map[string]any{"type": "function"}}, want: true},
 		{name: "tool_choice_empty_object", body: map[string]any{"tool_choice": map[string]any{}}, want: false},
+		{name: "standalone_function_call_output", body: map[string]any{"input": []any{map[string]any{"type": "function_call_output", "namespace": "agent", "name": "goal_objective", "output": "hi"}}}, want: false},
+		{name: "server_tool_search_call", body: map[string]any{"input": []any{map[string]any{"type": "tool_search_call", "id": "tsc_1", "execution": "server"}}}, want: false},
+		{name: "server_tool_search_output", body: map[string]any{"input": []any{map[string]any{"type": "tool_search_output", "id": "tso_1", "execution": "server", "tools": []any{}}}}, want: false},
+		{name: "shell_call", body: map[string]any{"input": []any{map[string]any{"type": "shell_call", "call_id": "call_sh_1"}}}, want: true},
+		{name: "shell_call_output", body: map[string]any{"input": []any{map[string]any{"type": "shell_call_output", "call_id": "call_sh_1"}}}, want: true},
+		{name: "apply_patch_call", body: map[string]any{"input": []any{map[string]any{"type": "apply_patch_call", "call_id": "call_ap_1"}}}, want: true},
+		{name: "apply_patch_call_output", body: map[string]any{"input": []any{map[string]any{"type": "apply_patch_call_output", "call_id": "call_ap_1"}}}, want: true},
+		{name: "computer_call", body: map[string]any{"input": []any{map[string]any{"type": "computer_call", "call_id": "call_cc_1"}}}, want: true},
+		{name: "computer_call_output", body: map[string]any{"input": []any{map[string]any{"type": "computer_call_output", "call_id": "call_cc_1"}}}, want: true},
+		{name: "program", body: map[string]any{"input": []any{map[string]any{"type": "program", "call_id": "call_prg_1"}}}, want: true},
+		{name: "program_output", body: map[string]any{"input": []any{map[string]any{"type": "program_output", "call_id": "call_prg_1"}}}, want: true},
+		{name: "local_shell_call_output", body: map[string]any{"input": []any{map[string]any{"type": "local_shell_call_output", "id": "lsho_1", "output": "ok"}}}, want: true},
 		{name: "none", body: map[string]any{"input": []any{map[string]any{"type": "text", "text": "hi"}}}, want: false},
 	}
 
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.want, NeedsToolContinuation(tt.body))
+		})
+	}
+}
+
+func TestNeedsToolContinuationVideoItemsPreserveIDsWithoutPairing(t *testing.T) {
+	for _, item := range []string{
+		`{"type":"video_metadata_call","execution":"server","file_id":"file_1","id":"vmc_1","call_id":"call_meta"}`,
+		`{"type":"video_metadata_call_output","id":"vmo_1","call_id":"call_meta","output":"metadata"}`,
+		`{"type":"video_read_call","execution":"server","file_id":"file_1","id":"vrc_1","call_id":"call_read","status":"completed","start_seconds":0,"end_seconds":2,"modalities":["frames"]}`,
+		`{"type":"video_read_call_output","execution":"server","id":"vro_1","call_id":"call_read","status":"completed","output":"frames"}`,
+	} {
+		body := []byte(`{"model":"gpt-5.4","input":[` + item + `,{"role":"user","content":"continue"}]}`)
+		var request map[string]any
+		require.NoError(t, json.Unmarshal(body, &request))
+		t.Run(gjson.Get(item, "type").String(), func(t *testing.T) {
+			require.True(t, NeedsToolContinuation(request))
+			require.Equal(t, ToolContinuationSignals{}, AnalyzeToolContinuationSignals(request))
+			require.Equal(t, FunctionCallOutputValidation{}, ValidateFunctionCallOutputContextBytes(body))
+			applyCodexOAuthTransform(request, true, false)
+			out, err := json.Marshal(request)
+			require.NoError(t, err)
+			require.JSONEq(t, item, gjson.GetBytes(out, "input.0").Raw)
 		})
 	}
 }

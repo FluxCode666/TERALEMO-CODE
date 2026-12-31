@@ -50,6 +50,36 @@ func isCodexToolCallOutputItemType(typ string) bool {
 	}
 }
 
+// isResponsesContinuationToolItemType 仅用于 NeedsToolContinuation，避免扩大
+// 校验/ID 改写集合而影响既有请求的通过性或重写新版工具项的原生标识。
+func isResponsesContinuationToolItemType(typ string) bool {
+	if isCodexToolCallItemType(typ) {
+		return true
+	}
+	switch strings.TrimSpace(typ) {
+	case "local_shell_call_output",
+		"shell_call",
+		"shell_call_output",
+		"apply_patch_call",
+		"apply_patch_call_output",
+		"computer_call",
+		"computer_call_output",
+		"program",
+		"program_output",
+		"clock_call",
+		"clock_call_output",
+		"video_metadata_call",
+		"video_metadata_call_output",
+		"video_read_call",
+		"video_read_call_output",
+		"video_generation_call",
+		"video_generation_call_output":
+		return true
+	default:
+		return false
+	}
+}
+
 // NeedsToolContinuation 判定请求是否需要工具调用续链处理。
 // 满足以下任一信号即视为续链：previous_response_id、input 内包含工具输出/item_reference、
 // 或显式声明 tools/tool_choice。
@@ -75,8 +105,11 @@ func NeedsToolContinuation(reqBody map[string]any) bool {
 		if !ok {
 			continue
 		}
+		if isStandaloneFunctionCallOutputItem(itemMap) || isUnpairedServerToolSearchItem(itemMap) {
+			continue
+		}
 		itemType, _ := itemMap["type"].(string)
-		if isCodexToolCallItemType(itemType) || itemType == "item_reference" {
+		if isResponsesContinuationToolItemType(itemType) || itemType == "item_reference" {
 			return true
 		}
 	}
@@ -85,7 +118,8 @@ func NeedsToolContinuation(reqBody map[string]any) bool {
 
 // AnalyzeToolContinuationSignals 单次遍历 input，提取工具输出/工具调用上下文/item_reference 相关信号。
 // 字段名保留 FunctionCallOutput 是为了兼容既有调用点；语义覆盖 Codex 的所有工具输出
-// （function_call_output/tool_search_output/custom_tool_call_output/mcp_tool_call_output）。
+// （function_call_output/tool_search_output/custom_tool_call_output/mcp_tool_call_output），
+// 但不含无 call_id 的独立上下文输出：它们不对应任何工具调用，不构成续链信号。
 func AnalyzeToolContinuationSignals(reqBody map[string]any) ToolContinuationSignals {
 	signals := ToolContinuationSignals{}
 	if reqBody == nil {
@@ -106,6 +140,8 @@ func AnalyzeToolContinuationSignals(reqBody map[string]any) ToolContinuationSign
 		}
 		itemType, _ := itemMap["type"].(string)
 		switch {
+		case isStandaloneFunctionCallOutputItem(itemMap) || isUnpairedServerToolSearchItem(itemMap):
+			continue
 		case isCodexToolCallContextItemType(itemType):
 			callID, _ := itemMap["call_id"].(string)
 			if strings.TrimSpace(callID) != "" {
@@ -174,7 +210,7 @@ func ValidateFunctionCallOutputContextBytes(body []byte) FunctionCallOutputValid
 		}
 		itemType := item.Get("type").String()
 		switch {
-		case isCodexToolCallOutputItemType(itemType):
+		case isPairedToolCallOutputItem(item):
 			result.HasFunctionCallOutput = true
 			callID := strings.TrimSpace(item.Get("call_id").String())
 			if callID == "" {
@@ -248,7 +284,7 @@ func AnalyzeToolCallOutputContextCoverageBytes(body []byte) ToolCallOutputContex
 		}
 		itemType := item.Get("type").String()
 		switch {
-		case isCodexToolCallOutputItemType(itemType):
+		case isPairedToolCallOutputItem(item):
 			coverage.HasFunctionCallOutput = true
 			callID := strings.TrimSpace(item.Get("call_id").String())
 			if callID == "" {
@@ -320,6 +356,9 @@ func ValidateFunctionCallOutputContext(reqBody map[string]any) FunctionCallOutpu
 		if !ok {
 			continue
 		}
+		if isStandaloneFunctionCallOutputItem(itemMap) || isServerToolSearchOutputItem(itemMap) {
+			continue
+		}
 		itemType, _ := itemMap["type"].(string)
 		switch {
 		case isCodexToolCallOutputItemType(itemType):
@@ -344,6 +383,9 @@ func ValidateFunctionCallOutputContext(reqBody map[string]any) FunctionCallOutpu
 	for _, item := range input {
 		itemMap, ok := item.(map[string]any)
 		if !ok {
+			continue
+		}
+		if isStandaloneFunctionCallOutputItem(itemMap) || isServerToolSearchOutputItem(itemMap) {
 			continue
 		}
 		itemType, _ := itemMap["type"].(string)

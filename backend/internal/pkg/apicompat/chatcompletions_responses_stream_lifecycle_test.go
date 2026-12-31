@@ -53,7 +53,7 @@ func TestStream_ReasoningOnlySynthesizesVisibleText(t *testing.T) {
 	})
 
 	open := map[int]string{}
-	var sawTextDelta, sawTextDone, sawMessageDone bool
+	var sawTextDelta, sawTextDone, sawMessageDone, sawIncomplete bool
 	for _, e := range events {
 		switch e.Type {
 		case "response.output_item.added":
@@ -72,6 +72,9 @@ func TestStream_ReasoningOnlySynthesizesVisibleText(t *testing.T) {
 				require.Equal(t, "thinking before final", e.Item.Content[0].Text)
 			}
 		case "response.completed":
+			t.Fatalf("truncated stream must terminate with response.incomplete, not response.completed")
+		case "response.incomplete":
+			sawIncomplete = true
 			require.NotNil(t, e.Response)
 			require.Equal(t, "incomplete", e.Response.Status)
 			require.NotNil(t, e.Response.IncompleteDetails)
@@ -85,6 +88,7 @@ func TestStream_ReasoningOnlySynthesizesVisibleText(t *testing.T) {
 	require.True(t, sawTextDelta, "reasoning-only stream must produce visible text delta")
 	require.True(t, sawTextDone, "reasoning-only stream must close visible text part")
 	require.True(t, sawMessageDone, "reasoning-only stream must close synthesized message item")
+	require.True(t, sawIncomplete, "truncated stream must emit response.incomplete")
 }
 
 func TestStream_ReasoningOnlyBlankDoesNotSynthesizeVisibleText(t *testing.T) {
@@ -278,6 +282,8 @@ func TestStream_ValidToolCallAtOutputLimitKeepsIncompleteResponse(t *testing.T) 
 			sawArgsDone = true
 			require.Equal(t, `{}`, event.Arguments)
 		case "response.completed":
+			t.Fatalf("truncated stream must terminate with response.incomplete, not response.completed")
+		case "response.incomplete":
 			require.NotNil(t, event.Response)
 			sawIncomplete = event.Response.Status == "incomplete"
 		}
@@ -307,4 +313,65 @@ func TestStream_SSEWireComplete(t *testing.T) {
 	// The function_call added event must carry arguments:"" on the wire.
 	require.True(t, strings.Contains(addedLine, `"arguments":""`), "added line missing arguments: %s", addedLine)
 	require.Contains(t, addedLine, `"call_id":"call_a"`)
+}
+
+func TestStream_IndexlessParallelToolCallsStaySeparate(t *testing.T) {
+	state := NewChatCompletionsToResponsesStreamState("gemini-2.5-pro")
+	chunks := []string{
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_1","type":"function","function":{"name":"exec","arguments":"{\"cmd\":\"ls\""}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_2","type":"function","function":{"name":"exec","arguments":"{\"cmd\":\"date\"}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+	}
+	var events []ResponsesStreamEvent
+	for _, payload := range chunks {
+		var chunk ChatCompletionsChunk
+		require.NoError(t, json.Unmarshal([]byte(payload), &chunk))
+		events = append(events, ChatCompletionsChunkToResponsesEvents(&chunk, state)...)
+	}
+	require.NoError(t, state.ValidateToolCallArguments())
+	events = append(events, FinalizeChatCompletionsResponsesStream(state)...)
+
+	var calls []ResponsesOutput
+	for _, e := range events {
+		if e.Type == "response.completed" && e.Response != nil {
+			for _, item := range e.Response.Output {
+				if item.Type == "function_call" {
+					calls = append(calls, item)
+				}
+			}
+		}
+	}
+	require.Len(t, calls, 2)
+	require.Equal(t, "call_1", calls[0].CallID)
+	require.JSONEq(t, `{"cmd":"ls"}`, calls[0].Arguments)
+	require.Equal(t, "call_2", calls[1].CallID)
+	require.JSONEq(t, `{"cmd":"date"}`, calls[1].Arguments)
+}
+
+func TestStream_SparseToolCallIndicesNotDropped(t *testing.T) {
+	events := collectStreamEvents(t, []string{
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_one","type":"function","function":{"name":"tool_a","arguments":"{\"k\":1}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":3,"id":"call_three","type":"function","function":{"name":"tool_b","arguments":"{\"k\":3}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+	})
+
+	var doneCallIDs []string
+	var finalCalls []ResponsesOutput
+	for _, e := range events {
+		if e.Type == "response.function_call_arguments.done" {
+			doneCallIDs = append(doneCallIDs, e.CallID)
+		}
+		if e.Type == "response.completed" && e.Response != nil {
+			for _, item := range e.Response.Output {
+				if item.Type == "function_call" {
+					finalCalls = append(finalCalls, item)
+				}
+			}
+		}
+	}
+	require.Equal(t, []string{"call_one", "call_three"}, doneCallIDs)
+	require.Len(t, finalCalls, 2)
+	require.Equal(t, "call_one", finalCalls[0].CallID)
+	require.Equal(t, "call_three", finalCalls[1].CallID)
 }

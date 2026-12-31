@@ -53,7 +53,25 @@ func writeOpenAIUpstreamClientError(c *gin.Context, statusCode int, body []byte,
 	}
 	errorPayload["message"] = message
 
-	c.JSON(statusCode, gin.H{"error": errorPayload})
+	writeOpenAIResponseError(c, statusCode, gin.H{"error": errorPayload})
+}
+
+func writeOpenAIResponseError(c *gin.Context, statusCode int, envelope gin.H) {
+	// A heartbeat commits HTTP 200 even though retrying is still safe.
+	header := c.Writer.Header()
+	if c.Writer.Written() && (isEventStreamResponse(header) || !openAIStreamClientOutputStarted(c, false)) {
+		body, _ := marshalOpenAIUpstreamJSON(envelope)
+		_, _ = c.Writer.WriteString(buildOpenAIResponseFailedSSE("", "", 0, body, ""))
+		c.Writer.Flush()
+		return
+	}
+	if isEventStreamResponse(header) {
+		header.Del("X-Accel-Buffering")
+		header.Del("Cache-Control")
+		header.Del("Connection")
+	}
+	header.Set("Content-Type", "application/json; charset=utf-8")
+	c.JSON(statusCode, envelope)
 }
 
 // WriteOpenAIUpstreamClientError preserves a structured deterministic upstream

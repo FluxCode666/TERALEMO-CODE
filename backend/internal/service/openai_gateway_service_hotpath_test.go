@@ -236,6 +236,63 @@ func TestOpenAIGatewayService_Forward_NormalizesMaxTokensAndStripsPromptCacheOpt
 	})
 }
 
+func TestOpenAIGatewayService_Forward_OfficialAPIKeyPreservesCacheAndSafetyFields(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	reqBody := []byte(`{"model":"gpt-5.4","stream":false,"prompt_cache_retention":"24h","safety_identifier":"sid_1","prompt_cache_options":{"ttl":"12h"},"input":[{"type":"message","content":"hi"}]}`)
+
+	for _, tc := range []struct {
+		name     string
+		baseURL  string
+		wantKeep bool
+	}{
+		{name: "empty_base_url", baseURL: "", wantKeep: true},
+		{name: "official_api_openai_com", baseURL: "https://api.openai.com/v1", wantKeep: true},
+		{name: "custom_base_url", baseURL: "https://relay.example/v1", wantKeep: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := &httpUpstreamRecorder{
+				resp: &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"usage":{"input_tokens":1,"output_tokens":2}}`)),
+				},
+			}
+			cfg := &config.Config{}
+			cfg.Security.URLAllowlist.Enabled = false
+			svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: upstream}
+			creds := map[string]any{"api_key": "sk-test"}
+			if tc.baseURL != "" {
+				creds["base_url"] = tc.baseURL
+			}
+			account := &Account{
+				ID:          41,
+				Name:        "openai-apikey",
+				Platform:    PlatformOpenAI,
+				Type:        AccountTypeAPIKey,
+				Concurrency: 1,
+				Credentials: creds,
+				Extra:       map[string]any{"openai_responses_supported": true},
+			}
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/openai/v1/responses", nil)
+			SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
+
+			result, err := svc.Forward(context.Background(), c, account, reqBody)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			for _, field := range []string{"prompt_cache_retention", "safety_identifier", "prompt_cache_options"} {
+				require.Equal(t, tc.wantKeep, gjson.GetBytes(upstream.lastBody, field).Exists(), field)
+			}
+		})
+	}
+}
+
+func TestOpenAIStreamEventIsMetadataIncludesCompactionCompacting(t *testing.T) {
+	require.True(t, openAIStreamEventIsMetadata("response.compaction.compacting"))
+	require.False(t, openAIStreamDataStartsClientOutput(`{"type":"response.compaction.compacting","sequence_number":1}`, "response.compaction.compacting"))
+}
+
 func TestOpenAIGatewayService_Forward_MappedImageModelUsesImageGate(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	upstream := &httpUpstreamRecorder{

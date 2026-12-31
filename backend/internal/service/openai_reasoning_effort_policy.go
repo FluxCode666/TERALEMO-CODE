@@ -508,6 +508,27 @@ func ApplyReasoningEffortPolicy(body []byte, maxEffort string, mappings []Reason
 	canonicalMax := NormalizeMaxReasoningEffort(maxEffort)
 
 	requestModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	evaluateEffort := func(original string) (string, bool, error) {
+		effective, mapped := mapReasoningEffort(original, mappings, requestModel)
+		if mapped && isReasoningEffortMappingDeny(effective) {
+			requested := normalizeReasoningEffortMappingSource(original)
+			if requested == "" {
+				requested = original
+			}
+			return "", false, &ReasoningEffortMappingDeniedError{Requested: requested}
+		}
+		if currentRank, recognized := reasoningEffortRank(effective); recognized {
+			effective = NormalizeMaxReasoningEffort(effective)
+			if hasMax && currentRank > maxRank {
+				if deny {
+					return "", false, &ReasoningEffortOverLimitError{Requested: effective, Max: canonicalMax}
+				}
+				effective = canonicalMax
+			}
+		}
+		return effective, effective != original, nil
+	}
+
 	result := body
 	changed := false
 	for _, path := range []string{"reasoning.effort", "reasoning_effort", "output_config.effort"} {
@@ -520,24 +541,11 @@ func ApplyReasoningEffortPolicy(body []byte, maxEffort string, mappings []Reason
 			continue
 		}
 
-		effective, mapped := mapReasoningEffort(original, mappings, requestModel)
-		if mapped && isReasoningEffortMappingDeny(effective) {
-			requested := normalizeReasoningEffortMappingSource(original)
-			if requested == "" {
-				requested = original
-			}
-			return body, false, &ReasoningEffortMappingDeniedError{Requested: requested}
+		effective, mutated, err := evaluateEffort(original)
+		if err != nil {
+			return body, false, err
 		}
-		if currentRank, recognized := reasoningEffortRank(effective); recognized {
-			effective = NormalizeMaxReasoningEffort(effective)
-			if hasMax && currentRank > maxRank {
-				if deny {
-					return body, false, &ReasoningEffortOverLimitError{Requested: effective, Max: canonicalMax}
-				}
-				effective = canonicalMax
-			}
-		}
-		if effective == original {
+		if !mutated {
 			continue
 		}
 
@@ -547,6 +555,23 @@ func ApplyReasoningEffortPolicy(body []byte, maxEffort string, mappings []Reason
 		}
 		result = updated
 		changed = true
+	}
+
+	// Only evaluate the latest recognized configuration_update: earlier entries
+	// are superseded historical records in the prompt-cache prefix and must not
+	// be rewritten or trigger deny on a compliant turn.
+	if lastIdx, lastEffort := latestResponsesInputEffort(result, recognizedResponsesEffort); lastIdx >= 0 && lastEffort != "" {
+		effective, mutated, err := evaluateEffort(lastEffort)
+		if err != nil {
+			return body, false, err
+		}
+		if mutated {
+			updated, err := sjson.SetBytes(result, fmt.Sprintf("input.%d.reasoning.effort", lastIdx), effective)
+			if err == nil {
+				result = updated
+				changed = true
+			}
+		}
 	}
 	return result, changed, nil
 }

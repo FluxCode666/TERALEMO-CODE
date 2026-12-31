@@ -1952,3 +1952,310 @@ func TestBufferedResponseAccumulator_IgnoresNonFunctionCallItems(t *testing.T) {
 
 	assert.False(t, acc.HasContent())
 }
+
+func TestChatCompletionsToResponses_ResponseFormatJsonSchemaDefaultsStrictFalse(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		format string
+	}{
+		{
+			name: "omitted strict",
+			format: `{
+				"type":"json_schema",
+				"json_schema":{
+					"name":"answer",
+					"schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}
+				}
+			}`,
+		},
+		{
+			name: "null strict",
+			format: `{
+				"type":"json_schema",
+				"json_schema":{
+					"name":"answer",
+					"schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]},
+					"strict":null
+				}
+			}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &ChatCompletionsRequest{
+				Model:          "gpt-4o",
+				Messages:       []ChatMessage{{Role: "user", Content: json.RawMessage(`"Return JSON"`)}},
+				ResponseFormat: json.RawMessage(tc.format),
+			}
+			resp, err := ChatCompletionsToResponses(req)
+			require.NoError(t, err)
+			require.NotNil(t, resp.Text)
+			assert.JSONEq(t, `{
+				"type":"json_schema",
+				"name":"answer",
+				"schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]},
+				"strict":false
+			}`, string(resp.Text.Format))
+		})
+	}
+}
+
+func TestChatCompletionsToResponses_FunctionParametersNormalized(t *testing.T) {
+	req := &ChatCompletionsRequest{
+		Model:    "gpt-4o",
+		Messages: []ChatMessage{{Role: "user", Content: json.RawMessage(`"Hi"`)}},
+		Tools: []ChatTool{
+			{Type: "function", Function: &ChatFunction{Name: "no_params"}},
+			{Type: "function", Function: &ChatFunction{Name: "object_no_props", Parameters: json.RawMessage(`{"type":"object"}`)}},
+		},
+		Functions: []ChatFunction{
+			{Name: "legacy_no_params"},
+			{Name: "legacy_object_no_props", Parameters: json.RawMessage(`{"type":"object"}`)},
+		},
+	}
+	resp, err := ChatCompletionsToResponses(req)
+	require.NoError(t, err)
+	require.Len(t, resp.Tools, 4)
+	for _, tool := range resp.Tools {
+		assert.JSONEq(t, `{"type":"object","properties":{}}`, string(tool.Parameters), tool.Name)
+	}
+}
+
+func TestChatCompletionsToResponses_NullOptionalObjectsTreatedAsOmitted(t *testing.T) {
+	var req ChatCompletionsRequest
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"model":"gpt-4o",
+		"messages":[{"role":"user","content":"hi"}],
+		"tool_choice":null,
+		"function_call":null,
+		"prompt_cache_options":null
+	}`), &req))
+
+	resp, err := ChatCompletionsToResponses(&req)
+	require.NoError(t, err)
+	assert.Empty(t, resp.ToolChoice)
+	assert.Empty(t, resp.PromptCacheOptions)
+	wire, err := json.Marshal(resp)
+	require.NoError(t, err)
+	assert.NotContains(t, string(wire), "tool_choice")
+	assert.NotContains(t, string(wire), "prompt_cache_options")
+}
+
+func TestChatCompletionsToResponses_AssistantRefusalHistory(t *testing.T) {
+	req := &ChatCompletionsRequest{
+		Model: "gpt-4o",
+		Messages: []ChatMessage{
+			{Role: "user", Content: json.RawMessage(`"help"`)},
+			{Role: "assistant", Refusal: "Cannot comply."},
+			{Role: "user", Content: json.RawMessage(`"why?"`)},
+			{Role: "assistant", Content: json.RawMessage(`[{"type":"text","text":"Notice: "},{"type":"refusal","refusal":"Policy limit."}]`)},
+		},
+	}
+	resp, err := ChatCompletionsToResponses(req)
+	require.NoError(t, err)
+
+	var items []ResponsesInputItem
+	require.NoError(t, json.Unmarshal(resp.Input, &items))
+	require.Len(t, items, 4)
+
+	var parts1 []ResponsesContentPart
+	require.NoError(t, json.Unmarshal(items[1].Content, &parts1))
+	require.Equal(t, []ResponsesContentPart{{Type: "refusal", Refusal: "Cannot comply."}}, parts1)
+
+	var parts3 []ResponsesContentPart
+	require.NoError(t, json.Unmarshal(items[3].Content, &parts3))
+	require.Equal(t, []ResponsesContentPart{
+		{Type: "output_text", Text: "Notice: "},
+		{Type: "refusal", Refusal: "Policy limit."},
+	}, parts3)
+}
+
+func TestChatCompletionsToResponses_InputAudioAndAnthropicChain(t *testing.T) {
+	req := &ChatCompletionsRequest{
+		Model: "gpt-4o",
+		Messages: []ChatMessage{{
+			Role: "user",
+			Content: json.RawMessage(`[
+				{"type":"text","text":"transcribe"},
+				{"type":"input_audio","input_audio":{"data":"SUQzAw==","format":"mp3"},"prompt_cache_breakpoint":{"mode":"explicit"}},
+				{"type":"file","file":{"filename":"doc.pdf","file_data":"data:application/pdf;base64,JVBERi0="}}
+			]`),
+		}},
+	}
+	resp, err := ChatCompletionsToResponses(req)
+	require.NoError(t, err)
+
+	var items []ResponsesInputItem
+	require.NoError(t, json.Unmarshal(resp.Input, &items))
+	require.Len(t, items, 1)
+
+	var parts []ResponsesContentPart
+	require.NoError(t, json.Unmarshal(items[0].Content, &parts))
+	require.Len(t, parts, 3)
+	assert.Equal(t, "input_audio", parts[1].Type)
+	assert.Equal(t, "data:audio/mpeg;base64,SUQzAw==", parts[1].AudioURL)
+	assert.JSONEq(t, `{"mode":"explicit"}`, string(parts[1].PromptCacheBreakpoint))
+
+	// Chaining to Anthropic must not fail on input_audio and must keep file document.
+	anthReq, err := ResponsesToAnthropicRequest(resp)
+	require.NoError(t, err)
+	require.Len(t, anthReq.Messages, 1)
+	assert.Contains(t, string(anthReq.Messages[0].Content), `"type":"document"`)
+}
+
+func TestChatCompletionsToResponses_WebSearchOptionsAndAnnotations(t *testing.T) {
+	req := &ChatCompletionsRequest{
+		Model:    "gpt-4o",
+		Messages: []ChatMessage{{Role: "user", Content: json.RawMessage(`"news?"`)}},
+		WebSearchOptions: json.RawMessage(`{
+			"search_context_size":"high",
+			"user_location":{
+				"type":"approximate",
+				"approximate":{"country":"US","city":"San Francisco","region":"California","timezone":"America/Los_Angeles"}
+			}
+		}`),
+	}
+	resp, err := ChatCompletionsToResponses(req)
+	require.NoError(t, err)
+	require.Len(t, resp.Tools, 1)
+	assert.Equal(t, "web_search", resp.Tools[0].Type)
+	assert.Equal(t, "high", resp.Tools[0].SearchContextSize)
+	assert.JSONEq(t, `{"type":"approximate","country":"US","city":"San Francisco","region":"California","timezone":"America/Los_Angeles"}`, string(resp.Tools[0].UserLocation))
+
+	// Non-streaming annotations with multi-part rune offset.
+	resResp := &ResponsesResponse{
+		ID:     "resp_ann",
+		Status: "completed",
+		Output: []ResponsesOutput{{
+			Type: "message",
+			Role: "assistant",
+			Content: []ResponsesContentPart{
+				{Type: "output_text", Text: "你好"},
+				{
+					Type: "output_text",
+					Text: "世界",
+					Annotations: []ResponsesAnnotation{{
+						Type:       "url_citation",
+						URL:        "https://example.com/news",
+						Title:      "Example",
+						StartIndex: 0,
+						EndIndex:   2,
+					}},
+				},
+			},
+		}},
+	}
+	chatResp := ResponsesToChatCompletions(resResp, "gpt-4o")
+	require.Len(t, chatResp.Choices, 1)
+	require.Len(t, chatResp.Choices[0].Message.Annotations, 1)
+	ann := chatResp.Choices[0].Message.Annotations[0]
+	assert.Equal(t, "url_citation", ann.Type)
+	require.NotNil(t, ann.URLCitation)
+	assert.Equal(t, "https://example.com/news", ann.URLCitation.URL)
+	assert.Equal(t, "Example", ann.URLCitation.Title)
+	assert.Equal(t, 2, ann.URLCitation.StartIndex)
+	assert.Equal(t, 4, ann.URLCitation.EndIndex)
+
+	// Streaming annotation.added event.
+	state := NewResponsesEventToChatState()
+	chunks := ResponsesEventToChatChunks(&ResponsesStreamEvent{
+		Type: "response.output_text.annotation.added",
+		Annotation: &ResponsesAnnotation{
+			Type:       "url_citation",
+			URL:        "https://example.com/live",
+			Title:      "Live",
+			StartIndex: 1,
+			EndIndex:   5,
+		},
+	}, state)
+	require.Len(t, chunks, 1)
+	require.Len(t, chunks[0].Choices[0].Delta.Annotations, 1)
+	assert.Equal(t, "https://example.com/live", chunks[0].Choices[0].Delta.Annotations[0].URLCitation.URL)
+}
+
+func TestChatCompletionsToResponses_VerbosityImageDetailAndPromptCacheKey(t *testing.T) {
+	req := &ChatCompletionsRequest{
+		Model:          "gpt-5.4",
+		Verbosity:      "low",
+		PromptCacheKey: "user-cache-key-1",
+		Messages: []ChatMessage{{
+			Role:    "user",
+			Content: json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,YQ==","detail":"high"}}]`),
+		}},
+	}
+	resp, err := ChatCompletionsToResponses(req)
+	require.NoError(t, err)
+	require.NotNil(t, resp.Text)
+	assert.Equal(t, "low", resp.Text.Verbosity)
+	assert.Equal(t, "user-cache-key-1", resp.PromptCacheKey)
+
+	var items []ResponsesInputItem
+	require.NoError(t, json.Unmarshal(resp.Input, &items))
+	var parts []ResponsesContentPart
+	require.NoError(t, json.Unmarshal(items[0].Content, &parts))
+	require.Len(t, parts, 1)
+	assert.Equal(t, "high", parts[0].Detail)
+
+	// Absent prompt_cache_key must stay omitted.
+	plain, err := ChatCompletionsToResponses(&ChatCompletionsRequest{
+		Model:    "gpt-5.4",
+		Messages: []ChatMessage{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, plain.PromptCacheKey)
+}
+
+func TestChatUsageToResponsesUsage_PreservesOutputAndAudioTokenDetails(t *testing.T) {
+	usage := &ChatUsage{
+		PromptTokens:     120,
+		CompletionTokens: 80,
+		TotalTokens:      200,
+		PromptTokensDetails: &ChatTokenDetails{
+			CachedTokens: 40,
+			AudioTokens:  15,
+		},
+		CompletionTokensDetails: &ChatTokenDetails{
+			ReasoningTokens:          50,
+			AudioTokens:              10,
+			AcceptedPredictionTokens: 12,
+			RejectedPredictionTokens: 3,
+		},
+	}
+
+	got := ChatUsageToResponsesUsage(usage)
+	require.NotNil(t, got.InputTokensDetails)
+	assert.Equal(t, 40, got.InputTokensDetails.CachedTokens)
+	assert.Equal(t, 15, got.InputTokensDetails.AudioTokens)
+	require.NotNil(t, got.OutputTokensDetails)
+	assert.Equal(t, 50, got.OutputTokensDetails.ReasoningTokens)
+	assert.Equal(t, 10, got.OutputTokensDetails.AudioTokens)
+	assert.Equal(t, 12, got.OutputTokensDetails.AcceptedPredictionTokens)
+	assert.Equal(t, 3, got.OutputTokensDetails.RejectedPredictionTokens)
+}
+
+func TestResponsesEventToChatChunks_FinishChunkDeltaIsEmptyObject(t *testing.T) {
+	state := NewResponsesEventToChatState()
+	state.ID = "resp_finish_delta"
+	state.Model = "gpt-4o"
+
+	chunks := ResponsesEventToChatChunks(&ResponsesStreamEvent{
+		Type:     "response.completed",
+		Response: &ResponsesResponse{ID: "resp_finish_delta", Status: "completed"},
+	}, state)
+	require.Len(t, chunks, 1)
+	assert.Nil(t, chunks[0].Choices[0].Delta.Content)
+
+	raw, err := json.Marshal(chunks[0])
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"delta":{}`)
+}
+
+func TestChatUsageFromResponsesUsage_TopLevelCacheCreationPopulatesWriteAndLegacy(t *testing.T) {
+	got := chatUsageFromResponsesUsage(&ResponsesUsage{
+		InputTokens:              100,
+		OutputTokens:             20,
+		CacheCreationInputTokens: 35,
+	})
+	require.NotNil(t, got.PromptTokensDetails)
+	assert.Equal(t, 35, got.PromptTokensDetails.CacheWriteTokens)
+	assert.Equal(t, 35, got.PromptTokensDetails.CacheCreationTokens)
+}

@@ -1120,25 +1120,124 @@ func TestDirectBridge_NonStreamingMatchesDoubleConversion_EmptyChoices(t *testin
 }
 
 func TestChatCompletionsResponseToAnthropic_ContentFilterWithToolUse(t *testing.T) {
-	// content_filter (and unknown finish reasons) derive stop_reason from the
-	// blocks, like the double-conversion path.
-	resp := &ChatCompletionsResponse{
-		ID:    "chatcmpl-cf",
-		Model: "deepseek-v4-pro",
-		Choices: []ChatChoice{{
-			Message: ChatMessage{
-				Role:    "assistant",
-				Content: json.RawMessage(`"partial"`),
-				ToolCalls: []ChatToolCall{{
-					ID:       "call_cf",
-					Type:     "function",
-					Function: ChatFunctionCall{Name: "search", Arguments: `{"q":"x"}`},
-				}},
-			},
-			FinishReason: "content_filter",
-		}},
+	// content_filter signals refusal even when tool calls are present, matching
+	// the double-conversion path; unknown finish reasons still fall back to tool_use.
+	makeResp := func(reason string) *ChatCompletionsResponse {
+		return &ChatCompletionsResponse{
+			ID:    "chatcmpl-cf",
+			Model: "deepseek-v4-pro",
+			Choices: []ChatChoice{{
+				Message: ChatMessage{
+					Role:    "assistant",
+					Content: json.RawMessage(`"partial"`),
+					ToolCalls: []ChatToolCall{{
+						ID:       "call_cf",
+						Type:     "function",
+						Function: ChatFunctionCall{Name: "search", Arguments: `{"q":"x"}`},
+					}},
+				},
+				FinishReason: reason,
+			}},
+		}
 	}
 
-	out := ChatCompletionsResponseToAnthropic(resp, "claude-sonnet-4-20250514")
-	require.Equal(t, "tool_use", AnthropicStopReasonString(out.StopReason))
+	outCF := ChatCompletionsResponseToAnthropic(makeResp("content_filter"), "claude-sonnet-4-20250514")
+	require.Equal(t, "refusal", AnthropicStopReasonString(outCF.StopReason))
+
+	outUnknown := ChatCompletionsResponseToAnthropic(makeResp("custom_reason"), "claude-sonnet-4-20250514")
+	require.Equal(t, "tool_use", AnthropicStopReasonString(outUnknown.StopReason))
+}
+
+func TestChatCompletionsChunkToAnthropicEvents_IndexlessParallelToolCalls(t *testing.T) {
+	events := collectAnthropicStreamEvents(t, []string{
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_1","type":"function","function":{"name":"tool_a","arguments":"{\"a\":"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"1}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_2","type":"function","function":{"name":"tool_b","arguments":"{\"b\":2}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}`,
+	})
+
+	tools := assembleToolUseBlocks(events)
+	require.Len(t, tools, 2)
+	require.Equal(t, "call_1", tools[0].ID)
+	require.Equal(t, "tool_a", tools[0].Name)
+	require.JSONEq(t, `{"a":1}`, tools[0].Input)
+	require.Equal(t, "call_2", tools[1].ID)
+	require.Equal(t, "tool_b", tools[1].Name)
+	require.JSONEq(t, `{"b":2}`, tools[1].Input)
+}
+
+func TestChatCompletionsToAnthropic_RefusalAndContentFilter(t *testing.T) {
+	t.Run("non-streaming refusal preserved", func(t *testing.T) {
+		out := ChatCompletionsResponseToAnthropic(&ChatCompletionsResponse{
+			ID:    "chatcmpl-refusal",
+			Model: "deepseek-v4-pro",
+			Choices: []ChatChoice{{
+				Message:      ChatMessage{Role: "assistant", Refusal: "I cannot assist with that."},
+				FinishReason: "stop",
+			}},
+		}, "claude-sonnet-4-6")
+
+		require.Len(t, out.Content, 1)
+		require.Equal(t, "text", out.Content[0].Type)
+		require.Equal(t, "I cannot assist with that.", out.Content[0].Text)
+		require.Equal(t, "refusal", AnthropicStopReasonString(out.StopReason))
+	})
+
+	t.Run("streaming refusal and content_filter", func(t *testing.T) {
+		events := collectAnthropicStreamEvents(t, []string{
+			`{"choices":[{"index":0,"delta":{"refusal":"Cannot "}}]}`,
+			`{"choices":[{"index":0,"delta":{"refusal":"comply."},"finish_reason":"content_filter"}]}`,
+		})
+
+		var text strings.Builder
+		var stopReason string
+		for _, e := range events {
+			if e.Type == "content_block_delta" && e.Delta != nil && e.Delta.Type == "text_delta" {
+				_, _ = text.WriteString(e.Delta.Text)
+			}
+			if e.Type == "message_delta" && e.Delta != nil {
+				stopReason = e.Delta.StopReason
+			}
+		}
+		require.Equal(t, "Cannot comply.", text.String())
+		require.Equal(t, "refusal", stopReason)
+	})
+}
+
+func TestAnthropicToChatCompletionsRequest_StopSequencesAndDisableParallelToolUse(t *testing.T) {
+	t.Run("non-reasoning model forwards stop_sequences and disable_parallel_tool_use", func(t *testing.T) {
+		out, err := AnthropicToChatCompletionsRequest(&AnthropicRequest{
+			Model:      "deepseek-v4-pro",
+			MaxTokens:  256,
+			StopSeqs:   []string{"DONE", "END"},
+			ToolChoice: json.RawMessage(`{"type":"auto","disable_parallel_tool_use":true}`),
+			Tools: []AnthropicTool{{
+				Name:        "lookup",
+				InputSchema: json.RawMessage(`{"type":"object","properties":{}}`),
+			}},
+			Messages: []AnthropicMessage{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		})
+		require.NoError(t, err)
+		require.JSONEq(t, `["DONE","END"]`, string(out.Stop))
+		require.NotNil(t, out.ParallelToolCalls)
+		require.False(t, *out.ParallelToolCalls)
+	})
+
+	t.Run("reasoning model omits stop while keeping disable_parallel_tool_use", func(t *testing.T) {
+		out, err := AnthropicToChatCompletionsRequest(&AnthropicRequest{
+			Model:      "gpt-5.4",
+			MaxTokens:  256,
+			StopSeqs:   []string{"DONE", "END"},
+			ToolChoice: json.RawMessage(`{"type":"auto","disable_parallel_tool_use":true}`),
+			Tools: []AnthropicTool{{
+				Name:        "lookup",
+				InputSchema: json.RawMessage(`{"type":"object","properties":{}}`),
+			}},
+			Messages: []AnthropicMessage{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		})
+		require.NoError(t, err)
+		require.Empty(t, out.Stop)
+		require.NotNil(t, out.ParallelToolCalls)
+		require.False(t, *out.ParallelToolCalls)
+	})
 }

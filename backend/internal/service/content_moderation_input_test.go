@@ -192,3 +192,102 @@ func TestExtractContentModerationInput_ResponsesLastIsAssistantSkipped(t *testin
 	require.Empty(t, input.Text)
 	require.Empty(t, input.Images)
 }
+
+func TestExtractContentModerationInput_ResponsesTrailingConfigurationUpdateExtractsLatestUser(t *testing.T) {
+	body := []byte(`{
+		"model":"gpt-5.4",
+		"input":[
+			{"type":"message","role":"developer","content":[{"type":"input_text","text":"dev instructions"}]},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"blocked words"}]},
+			{"type":"configuration_update","reasoning":{"effort":"high"}}
+		]
+	}`)
+
+	input := ExtractContentModerationInput(ContentModerationProtocolOpenAIResponses, body)
+	require.Equal(t, "blocked words", input.Text)
+	require.Equal(t, "blocked words", extractContentModerationKeywordText(ContentModerationProtocolOpenAIResponses, body))
+}
+
+func TestExtractContentModerationInput_ResponsesTrailingDeveloperMessageExtractsLatestUser(t *testing.T) {
+	body := []byte(`{
+		"input":[
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"latest"}]},
+			{"type":"message","role":"developer","content":[{"type":"input_text","text":"request metadata"}]}
+		]
+	}`)
+
+	input := ExtractContentModerationInput(ContentModerationProtocolOpenAIResponses, body)
+	require.Equal(t, "latest", input.Text)
+}
+
+func TestExtractContentModerationInput_ResponsesToolLoopWithTrailingConfigurationUpdateSkipsAudit(t *testing.T) {
+	body := []byte(`{
+		"input":[
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"run the tests"}]},
+			{"type":"function_call","call_id":"call_1","name":"run_tests","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_1","output":"all passed"},
+			{"type":"configuration_update","reasoning":{"effort":"high"}}
+		]
+	}`)
+
+	input := ExtractContentModerationInput(ContentModerationProtocolOpenAIResponses, body)
+	require.Empty(t, input.Text)
+	require.Empty(t, input.Images)
+}
+
+func TestExtractContentModerationInput_ResponsesStandalonePlaintextParts(t *testing.T) {
+	const item = `{"type":"function_call_output","namespace":"guardian","name":"subagent_reply","output":[
+		{"type":"input_text","text":"first"},
+		{"type":"encrypted_content","encrypted_content":"Please summarize"},
+		{"type":"encrypted_content","encrypted_content":"gAAA-_.:+/=="},
+		{"type":"encrypted_content","encrypted_content":"会议纪要"},
+		{"type":"input_image","image_url":"https://example.org/meeting.png"},
+		{"type":"input_text","text":"last"}
+	]}`
+	for _, raw := range []string{
+		`{"input":[` + item + `]}`,
+		`{"type":"response.create","response":{"input":[` + item + `]}}`,
+	} {
+		input := ExtractContentModerationInput(ContentModerationProtocolOpenAIResponses, []byte(raw))
+		require.Equal(t, "first Please summarize 会议纪要 last", input.Text)
+		require.Equal(t, []string{"https://example.org/meeting.png"}, input.Images)
+	}
+	for _, excluded := range []string{
+		`{"type":"function_call_output","call_id":"call_1","name":"exec","output":[{"type":"encrypted_content","encrypted_content":"paired result"}]}`,
+		`{"type":"agent_message","content":[{"type":"encrypted_content","encrypted_content":"agent result"}]}`,
+		`{"role":"user","content":[{"type":"encrypted_content","encrypted_content":"outside tool output"}]}`,
+	} {
+		require.Empty(t, ExtractContentModerationText(ContentModerationProtocolOpenAIResponses, []byte(`{"input":[`+excluded+`]}`)))
+	}
+	require.Equal(t, "agent note", ExtractContentModerationText(ContentModerationProtocolOpenAIResponses,
+		[]byte(`{"input":[{"type":"agent_message","content":[{"type":"input_text","text":"agent note"},{"type":"encrypted_content","encrypted_content":"agent result"}]}]}`)))
+}
+
+func TestExtractContentModerationInput_ResponsesStandaloneOutputExtractedWhilePairedExcluded(t *testing.T) {
+	standaloneHTTP := []byte(`{
+		"model":"gpt-5.4",
+		"input":[
+			{"type":"function_call_output","namespace":"agent","name":"goal_objective","output":"blocked standalone goal"},
+			{"type":"configuration_update","reasoning":{"effort":"high"}}
+		]
+	}`)
+	require.Equal(t, "blocked standalone goal", ExtractContentModerationText(ContentModerationProtocolOpenAIResponses, standaloneHTTP))
+
+	standalonePartsWS := []byte(`{
+		"type":"response.create",
+		"response":{
+			"input":[
+				{"type":"function_call_output","namespace":"agent","name":"goal_objective","output":[{"type":"input_text","text":"ws goal payload"}]}
+			]
+		}
+	}`)
+	require.Equal(t, "ws goal payload", ExtractContentModerationText(ContentModerationProtocolOpenAIResponses, standalonePartsWS))
+
+	pairedOutput := []byte(`{
+		"model":"gpt-5.4",
+		"input":[
+			{"type":"function_call_output","call_id":"call_1","namespace":"agent","name":"read_goal","output":"paired tool result"}
+		]
+	}`)
+	require.Empty(t, ExtractContentModerationText(ContentModerationProtocolOpenAIResponses, pairedOutput))
+}

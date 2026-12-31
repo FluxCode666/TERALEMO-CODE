@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -469,4 +470,81 @@ func TestForwardResponses_ChatFallbackRestoresReasoningFromCache(t *testing.T) {
 
 	// 明文 summary 的 item 被回写进缓存（自愈）。
 	require.Equal(t, "plain thinking", cache.snapshotSets()["item_plain"])
+}
+
+func TestChatChunkStartsResponsesOutput_RefusalDeltaCountsAsOutput(t *testing.T) {
+	refusal := "cannot comply"
+	require.True(t, chatChunkStartsResponsesOutput(&apicompat.ChatCompletionsChunk{
+		Choices: []apicompat.ChatChunkChoice{{Delta: apicompat.ChatDelta{Refusal: &refusal}}},
+	}))
+}
+
+func TestForwardResponses_ChatFallbackOpenAIExtensionsOnlyForOfficialUpstream(t *testing.T) {
+	body := []byte(`{
+		"model":"gpt-5.4",
+		"prompt_cache_key":"codex-cache-key",
+		"prompt_cache_options":{"mode":"explicit","ttl":"30m"},
+		"text":{"verbosity":"high"},
+		"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi","prompt_cache_breakpoint":{"mode":"explicit"}}]}]
+	}`)
+
+	for _, tc := range []struct {
+		name            string
+		baseURL         string
+		expectForwarded bool
+	}{
+		{name: "third-party base_url omits extensions", baseURL: "https://api.deepseek.com", expectForwarded: false},
+		{name: "empty base_url forwards extensions", baseURL: "", expectForwarded: true},
+		{name: "official api.openai.com forwards extensions", baseURL: "https://api.openai.com/v1", expectForwarded: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+			c.Request.Header.Set("Content-Type", "application/json")
+
+			upstream := &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}, "x-request-id": []string{"rid_ext"}},
+				Body: io.NopCloser(strings.NewReader(
+					`{"id":"chatcmpl_ext","object":"chat.completion","model":"gpt-5.4","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`,
+				)),
+			}}
+			svc := &OpenAIGatewayService{
+				cfg:          rawChatCompletionsTestConfig(),
+				httpUpstream: upstream,
+			}
+			creds := map[string]any{"api_key": "sk-test"}
+			if tc.baseURL != "" {
+				creds["base_url"] = tc.baseURL
+			}
+			account := &Account{
+				ID:          701,
+				Name:        "chat-fallback-ext",
+				Platform:    PlatformOpenAI,
+				Type:        AccountTypeAPIKey,
+				Concurrency: 1,
+				Credentials: creds,
+				Extra: map[string]any{
+					openai_compat.ExtraKeyResponsesMode: string(openai_compat.ResponsesSupportModeForceChatCompletions),
+				},
+			}
+
+			_, err := svc.Forward(context.Background(), c, account, body)
+			require.NoError(t, err)
+			require.Equal(t, tc.expectForwarded, gjson.GetBytes(upstream.lastBody, "prompt_cache_key").Exists())
+			require.Equal(t, tc.expectForwarded, gjson.GetBytes(upstream.lastBody, "prompt_cache_options").Exists())
+			require.Equal(t, tc.expectForwarded, gjson.GetBytes(upstream.lastBody, "verbosity").Exists())
+			require.Equal(t, tc.expectForwarded, strings.Contains(string(upstream.lastBody), "prompt_cache_breakpoint"))
+
+			// convertResponsesShapedChatBody must obey the same gate.
+			converted, err := svc.convertResponsesShapedChatBody(account, body)
+			require.NoError(t, err)
+			require.Equal(t, tc.expectForwarded, gjson.GetBytes(converted, "prompt_cache_key").Exists())
+			require.Equal(t, tc.expectForwarded, gjson.GetBytes(converted, "prompt_cache_options").Exists())
+			require.Equal(t, tc.expectForwarded, gjson.GetBytes(converted, "verbosity").Exists())
+			require.Equal(t, tc.expectForwarded, strings.Contains(string(converted), "prompt_cache_breakpoint"))
+		})
+	}
 }

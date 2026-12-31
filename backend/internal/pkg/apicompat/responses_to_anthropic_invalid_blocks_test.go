@@ -139,12 +139,27 @@ func TestResponsesToAnthropic_UserMessageWithOnlyUnknownPartsIsDropped(t *testin
 func TestResponsesToAnthropic_AssistantMessageWithOnlyUnknownPartsIsDropped(t *testing.T) {
 	messages := responsesToAnthropicMessages(t, `[
 		{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},
-		{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"no"}]}
+		{"type":"message","role":"assistant","content":[{"type":"reasoning_text","text":"internal"}]}
 	]`)
 
 	requireAnthropicMessagesAreSendable(t, messages)
 	require.Len(t, messages, 1)
 	require.Equal(t, "user", messages[0].Role)
+}
+
+func TestResponsesToAnthropic_AssistantRefusalPreservedAsText(t *testing.T) {
+	messages := responsesToAnthropicMessages(t, `[
+		{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},
+		{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"Cannot assist with that."}]}
+	]`)
+
+	requireAnthropicMessagesAreSendable(t, messages)
+	require.Len(t, messages, 2)
+	require.Equal(t, "assistant", messages[1].Role)
+	blocks := parseContentBlocks(messages[1].Content)
+	require.Len(t, blocks, 1)
+	require.Equal(t, "text", blocks[0].Type)
+	require.Equal(t, "Cannot assist with that.", blocks[0].Text)
 }
 
 // 完整的 Codex 工具续接回放：tool_use / tool_result 配对必须保持不变，

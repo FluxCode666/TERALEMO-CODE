@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -90,6 +91,94 @@ func TestOpenAIWSDownstreamWriteContext_CancellationOwnership(t *testing.T) {
 		require.ErrorIs(t, writeCtx.Err(), context.Canceled)
 		require.ErrorIs(t, context.Cause(writeCtx), serverShutdown)
 	})
+}
+
+func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_IncrementalReasoningEffort(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	type effort struct{ requested, effective string }
+	turns := []struct {
+		pin    string
+		fields string
+		status string
+		want   effort
+	}{
+		{"low", `"input":[{"role":"user","content":"start"},{"type":"configuration_update","reasoning":{"effort":"high"}}]`, "completed", effort{"high", "medium"}},
+		{"low", `"previous_response_id":"resp_1","input":[{"role":"user","content":"continue"}]`, "completed", effort{"high", "medium"}},
+		{"low", `"previous_response_id":"resp_2","input":[{"type":"configuration_update","reasoning":{"effort":"low"}}]`, "incomplete", effort{"low", "low"}},
+		{"low", `"previous_response_id":"resp_2","input":[{"type":"configuration_update","text":{"format":{"type":"text"}}},{"role":"user","content":"retry"}]`, "completed", effort{"high", "medium"}},
+		{"low", `"previous_response_id":"resp_4","input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]`, "completed", effort{}},
+		{"low", `"previous_response_id":"resp_5","input":[{"role":"user","content":"more"}]`, "completed", effort{}},
+		{"low", `"input":[{"role":"user","content":"new history"}]`, "completed", effort{"low", "low"}},
+		{"medium", `"previous_response_id":"resp_unknown","input":[{"role":"user","content":"other"}]`, "completed", effort{"medium", "medium"}},
+	}
+	for _, mode := range []string{OpenAIWSIngressModeCtxPool, OpenAIWSIngressModePassthrough, OpenAIWSIngressModeHTTPBridge} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cfg := passthroughLifecycleConfig()
+			cfg.Gateway.OpenAIFirstOutputTimeoutSeconds = 5
+			cfg.Gateway.OpenAIWS.MaxConnsPerAccount = 1
+			cfg.Gateway.OpenAIWS.MaxIdlePerAccount = 1
+			cfg.Gateway.OpenAIWS.QueueLimitPerConn = 8
+			cfg.Gateway.OpenAIWS.ReadTimeoutSeconds = 5
+			cfg.Gateway.OpenAIWS.IngressInterTurnIdleTimeoutSeconds = 5
+			account := passthroughLifecycleAccount()
+			account.Extra["openai_apikey_responses_websockets_v2_mode"] = mode
+			upstream := newStagedPassthroughConn()
+			svc := newPassthroughLifecycleService(cfg, upstream)
+			events := make([][]byte, len(turns))
+			for i, turn := range turns {
+				events[i] = []byte(fmt.Sprintf(`{"type":"response.%s","response":{"id":"resp_%d","model":"gpt-5.4","status":"%s","output":[],"usage":{"input_tokens":1,"output_tokens":1}}}`, turn.status, i+1, turn.status))
+			}
+			switch mode {
+			case OpenAIWSIngressModeCtxPool:
+				pool := newOpenAIWSConnPool(cfg)
+				defer pool.Close()
+				pool.setClientDialerForTest(&openAIWSCaptureDialer{conn: &openAIWSCaptureConn{events: events}})
+				svc.openaiWSPool = pool
+			case OpenAIWSIngressModeHTTPBridge:
+				recorder := &httpUpstreamRecorder{}
+				for _, event := range events {
+					recorder.responses = append(recorder.responses, openAIStreamEncryptedRecoveryResponse("data: "+string(event)+"\n\n"))
+				}
+				svc.httpUpstream = recorder
+			}
+			results := make(chan effort, len(turns))
+			server, serverErr := startPassthroughLifecycleServerWithHooks(t, ctx, svc, account, func(*gin.Context) *OpenAIWSIngressHooks {
+				return &OpenAIWSIngressHooks{MaxReasoningEffort: "medium", AfterTurn: func(_ int, result *OpenAIForwardResult, err error) {
+					if err == nil && result != nil {
+						results <- effort{optionalStringValue(result.RequestedReasoningEffort), optionalStringValue(result.ReasoningEffort)}
+					}
+				}}
+			})
+			defer server.Close()
+			var client *coderws.Conn
+			for i, turn := range turns {
+				payload := fmt.Sprintf(`{"type":"response.create","model":"gpt-5.4","reasoning":{"effort":"%s"},%s}`, turn.pin, turn.fields)
+				if i == 0 {
+					client = dialPassthroughLifecycleClientWithPayload(t, server, payload)
+					defer func() { _ = client.CloseNow() }()
+				} else {
+					require.NoError(t, client.Write(ctx, coderws.MessageText, []byte(payload)))
+				}
+				if mode == OpenAIWSIngressModePassthrough {
+					requirePassthroughUpstreamWrite(t, upstream, 5*time.Second)
+					upstream.Send(string(events[i]))
+				}
+				frame, err := readPassthroughLifecycleFrame(t, client, 5*time.Second)
+				require.NoError(t, err)
+				require.Equal(t, fmt.Sprintf("resp_%d", i+1), gjson.GetBytes(frame, "response.id").String())
+				select {
+				case got := <-results:
+					require.Equal(t, turn.want, got, "turn %d", i+1)
+				case err := <-serverErr:
+					t.Fatalf("turn %d ended early: %v", i+1, err)
+				case <-time.After(5 * time.Second):
+					t.Fatalf("turn %d missing usage", i+1)
+				}
+			}
+		})
+	}
 }
 
 func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_KeepLeaseAcrossTurns(t *testing.T) {

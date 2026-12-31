@@ -6,20 +6,94 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
+
+// applyGrokConfigurationUpdates removes Codex configuration_update items from
+// input and merges the active reasoning setting into top-level
+// reasoning.effort so Grok's effort normalization sees it before ModelInput runs.
+func applyGrokConfigurationUpdates(body []byte) ([]byte, error) {
+	if !bytes.Contains(body, []byte(responsesConfigurationUpdate)) && !jsonMayEscapePlainASCII(body) {
+		return body, nil
+	}
+	input := gjson.GetBytes(body, "input")
+	if !input.Exists() || (!input.IsArray() && !input.IsObject()) {
+		return body, nil
+	}
+
+	rawItems := input.Array()
+	if input.IsObject() {
+		rawItems = []gjson.Result{input}
+	}
+	filtered := make([]json.RawMessage, 0, len(rawItems))
+	found := false
+	lastEffort := ""
+	effortUpdated := false
+	for _, item := range rawItems {
+		if item.IsObject() && strings.EqualFold(strings.TrimSpace(item.Get("type").String()), responsesConfigurationUpdate) {
+			found = true
+			if effort, updated := responsesConfigurationEffort(item); updated {
+				lastEffort, effortUpdated = effort, true
+			}
+			continue
+		}
+		filtered = append(filtered, json.RawMessage(item.Raw))
+	}
+	if !found {
+		return body, nil
+	}
+
+	encoded, err := json.Marshal(filtered)
+	if err != nil {
+		return nil, fmt.Errorf("encode Grok input after filtering configuration_update: %w", err)
+	}
+	out, err := sjson.SetRawBytes(body, "input", encoded)
+	if err != nil {
+		return nil, fmt.Errorf("set Grok input after filtering configuration_update: %w", err)
+	}
+	if effortUpdated {
+		if reasoning := gjson.GetBytes(out, "reasoning"); reasoning.Exists() && !reasoning.IsObject() {
+			out, err = sjson.DeleteBytes(out, "reasoning")
+			if err != nil {
+				return nil, fmt.Errorf("reset non-object Grok reasoning: %w", err)
+			}
+		}
+		if lastEffort == "" {
+			out, err = sjson.DeleteBytes(out, "reasoning.effort")
+		} else {
+			out, err = sjson.SetBytes(out, "reasoning.effort", lastEffort)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("merge configuration_update reasoning.effort for Grok: %w", err)
+		}
+		for _, alias := range []string{"reasoning_effort", "reasoningEffort"} {
+			if gjson.GetBytes(out, alias).Exists() {
+				out, err = sjson.DeleteBytes(out, alias)
+				if err != nil {
+					return nil, fmt.Errorf("remove superseded Grok %s: %w", alias, err)
+				}
+			}
+		}
+	}
+	return out, nil
+}
 
 // sanitizeGrokResponsesModelInput converts replay items from OpenAI and Chat
 // shapes into the subset accepted by xAI's ModelInput decoder. Call IDs are
 // assigned in a separate pass so an output can safely appear before its call.
 func sanitizeGrokResponsesModelInput(body []byte) ([]byte, error) {
+	var err error
+	body, err = applyGrokConfigurationUpdates(body)
+	if err != nil {
+		return nil, err
+	}
 	input := gjson.GetBytes(body, "input")
 	if !input.Exists() || input.Type == gjson.String {
 		return body, nil
 	}
 	if input.IsObject() {
-		var err error
 		body, err = sjson.SetRawBytes(body, "input", []byte("["+input.Raw+"]"))
 		if err != nil {
 			return nil, fmt.Errorf("wrap Grok Responses model input: %w", err)
@@ -30,8 +104,13 @@ func sanitizeGrokResponsesModelInput(body []byte) ([]byte, error) {
 		return body, nil
 	}
 
+	rawInput := json.RawMessage(input.Raw)
+	if lowered, changed := apicompat.LowerStandaloneFunctionCallOutputs(rawInput, apicompat.StandaloneOutputOptions{NonOpenAIUpstream: true}); changed {
+		rawInput = lowered
+	}
+
 	var items []any
-	decoder := json.NewDecoder(bytes.NewReader([]byte(input.Raw)))
+	decoder := json.NewDecoder(bytes.NewReader(rawInput))
 	decoder.UseNumber()
 	if err := decoder.Decode(&items); err != nil {
 		return nil, fmt.Errorf("parse Grok Responses model input: %w", err)
@@ -69,6 +148,21 @@ func sanitizeGrokResponsesModelInput(body []byte) ([]byte, error) {
 		pendingOutputImages = pendingOutputImages[:0]
 
 		switch itemType {
+		case "agent_message":
+			text := grokAgentMessageText(item["content"])
+			if strings.TrimSpace(text) == "" {
+				continue
+			}
+			item = map[string]any{
+				"type": "message",
+				"role": "user",
+				"content": []any{map[string]any{
+					"type": "input_text",
+					"text": text,
+				}},
+			}
+			itemType = "message"
+			role = "user"
 		case "text", "input_text", "output_text":
 			text := strings.TrimSpace(grokStringValue(item["text"]))
 			if text == "" {
@@ -508,6 +602,30 @@ func grokContentPartHasImageURL(part map[string]any) bool {
 		return url != "" && !isEmptyBase64DataURI(url)
 	default:
 		return false
+	}
+}
+
+func grokAgentMessageText(content any) string {
+	switch typed := content.(type) {
+	case string:
+		return typed
+	case []any:
+		var b strings.Builder
+		for _, rawPart := range typed {
+			part, ok := rawPart.(map[string]any)
+			if !ok {
+				continue
+			}
+			switch strings.TrimSpace(grokStringValue(part["type"])) {
+			case "input_text", "text":
+				_, _ = b.WriteString(grokStringValue(part["text"]))
+			case "encrypted_content":
+				_, _ = b.WriteString(grokStringValue(part["encrypted_content"]))
+			}
+		}
+		return b.String()
+	default:
+		return ""
 	}
 }
 

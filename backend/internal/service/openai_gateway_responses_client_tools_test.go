@@ -237,7 +237,7 @@ func TestOpenAIPassthroughAPIKeyRestoresClientToolsNonStreaming(t *testing.T) {
 			{"type":"function_call","id":"i2","call_id":"c2","name":"apply_patch","arguments":"{\"input\":\"*** Begin Patch\"}"}],"usage":{}}`)),
 	}}
 	svc := openAIClientToolsTestService(upstream)
-	account := &Account{ID: 5659, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "test-key"}}
+	account := &Account{ID: 5659, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "test-key", "base_url": "https://relay.example"}}
 
 	result, err := svc.forwardOpenAIPassthrough(context.Background(), c, account, body, body, "gpt-5.4", false, nil, false, time.Now())
 
@@ -263,7 +263,7 @@ func TestOpenAIPassthroughAPIKeyPreservesCustomToolOutputContentParts(t *testing
 		Body:       io.NopCloser(strings.NewReader(`{"id":"resp_tools","status":"completed","output":[],"usage":{}}`)),
 	}}
 	svc := openAIClientToolsTestService(upstream)
-	account := &Account{ID: 6240, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "test-key"}}
+	account := &Account{ID: 6240, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "test-key", "base_url": "https://relay.example"}}
 
 	result, err := svc.forwardOpenAIPassthrough(context.Background(), c, account, body, body, "gpt-5.4", false, nil, false, time.Now())
 
@@ -293,7 +293,7 @@ func TestOpenAIPassthroughAPIKeyRestoresClientToolsStreaming(t *testing.T) {
 	}, "\n\n") + "\n\n"
 	upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(sse))}}
 	svc := openAIClientToolsTestService(upstream)
-	account := &Account{ID: 5660, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "test-key"}}
+	account := &Account{ID: 5660, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "test-key", "base_url": "https://relay.example"}}
 
 	result, err := svc.forwardOpenAIPassthrough(context.Background(), c, account, body, body, "gpt-5.4", false, nil, true, time.Now())
 
@@ -305,4 +305,94 @@ func TestOpenAIPassthroughAPIKeyRestoresClientToolsStreaming(t *testing.T) {
 	require.Contains(t, output, `"type":"response.custom_tool_call_input.done"`)
 	require.Contains(t, output, `"input":"*** Begin Patch"`)
 	require.NotContains(t, output, `"input":{`)
+}
+
+func TestNeedsOpenAIResponsesClientToolAdaptationIgnoresNonProtocolText(t *testing.T) {
+	require.False(t, needsOpenAIResponsesClientToolAdaptation([]byte(`{
+		"model":"gpt-5.4",
+		"metadata":{"type":"custom"},
+		"tools":[{"type":"function","name":"describe","parameters":{"type":"object","properties":{"kind":{"type":"custom"}}}}],
+		"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"{\"type\":\"tool_search\"}"}]}]
+	}`)))
+	require.True(t, needsOpenAIResponsesClientToolAdaptation([]byte(`{"model":"gpt-5.4","tools":[{"type":"custom","name":"exec"}]}`)))
+	require.True(t, needsOpenAIResponsesClientToolAdaptation([]byte(`{"model":"gpt-5.4","tools":[{"type":"tool_search","execution":"server"}]}`)))
+	require.True(t, needsOpenAIResponsesClientToolAdaptation([]byte(`{"model":"gpt-5.4","tool_choice":{"type":"custom","name":"exec"}}`)))
+	require.True(t, needsOpenAIResponsesClientToolAdaptation([]byte(`{"model":"gpt-5.4","input":[{"type":"custom_tool_call_output","call_id":"call_1","output":"ok"}]}`)))
+	require.True(t, needsOpenAIResponsesClientToolAdaptation([]byte(`{"model":"gpt-5.4","input":[{"type":"additional_tools","tools":[{"type":"tool_search"}]}]}`)))
+}
+
+func TestOpenAIPassthroughAPIKeyOfficialEndpointSkipsClientToolAdaptation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	reqBody := []byte(`{
+		"model":"gpt-5.4",
+		"stream":false,
+		"tools":[
+			{"type":"custom","name":"sql_exec","description":"run sql","format":{"type":"grammar","syntax":"lark","definition":"start: \"SELECT 1\""}},
+			{"type":"tool_search","execution":"server"}
+		],
+		"input":[
+			{"type":"custom_tool_call","id":"ctc_1","call_id":"call_1","name":"sql_exec","input":"SELECT 1"},
+			{"type":"custom_tool_call_output","call_id":"call_1","output":"1"}
+		]
+	}`)
+	upstreamCustomResp := `{"id":"resp_official","status":"completed","output":[{"type":"custom_tool_call","id":"ctc_2","call_id":"call_2","name":"sql_exec","input":"SELECT 2"}],"usage":{"input_tokens":1,"output_tokens":1}}`
+
+	for _, tc := range []struct {
+		name        string
+		baseURL     string
+		wantLowered bool
+		upstreamOut string
+	}{
+		{name: "empty_base_url_is_official", baseURL: "", wantLowered: false, upstreamOut: upstreamCustomResp},
+		{name: "official_api_openai_com_v1", baseURL: "https://api.openai.com/v1", wantLowered: false, upstreamOut: upstreamCustomResp},
+		{
+			name:        "custom_relay_lowers",
+			baseURL:     "https://relay.example/v1",
+			wantLowered: true,
+			upstreamOut: `{"id":"resp_relay","status":"completed","output":[{"type":"function_call","id":"fc_2","call_id":"call_2","name":"sql_exec","arguments":"{\"input\":\"SELECT 2\"}"}],"usage":{"input_tokens":1,"output_tokens":1}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(reqBody))
+			// Seed stale mapping to verify failover from custom relay to official clears it.
+			setOpenAIResponsesClientToolMapping(c, apicompat.ResponsesClientToolMapping{CustomTools: map[string]bool{"sql_exec": true}})
+
+			upstream := &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(tc.upstreamOut)),
+			}}
+			svc := openAIClientToolsTestService(upstream)
+			creds := map[string]any{"api_key": "test-key"}
+			if tc.baseURL != "" {
+				creds["base_url"] = tc.baseURL
+			}
+			account := &Account{ID: 6301, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: creds}
+
+			result, err := svc.forwardOpenAIPassthrough(context.Background(), c, account, reqBody, reqBody, "gpt-5.4", false, nil, false, time.Now())
+			require.NoError(t, err)
+			require.NotNil(t, result)
+
+			if tc.wantLowered {
+				require.Equal(t, "function", gjson.GetBytes(upstream.lastBody, "tools.0.type").String())
+				require.False(t, gjson.GetBytes(upstream.lastBody, "tools.0.format").Exists())
+				require.Equal(t, "function", gjson.GetBytes(upstream.lastBody, "tools.1.type").String())
+				require.Equal(t, "function_call", gjson.GetBytes(upstream.lastBody, "input.0.type").String())
+			} else {
+				_, hasMapping := openAIResponsesClientToolMapping(c)
+				require.False(t, hasMapping, "official endpoint must clear stale custom-relay mapping on failover")
+				require.Equal(t, "custom", gjson.GetBytes(upstream.lastBody, "tools.0.type").String())
+				require.Equal(t, "grammar", gjson.GetBytes(upstream.lastBody, "tools.0.format.type").String())
+				require.Equal(t, "lark", gjson.GetBytes(upstream.lastBody, "tools.0.format.syntax").String())
+				require.Equal(t, "tool_search", gjson.GetBytes(upstream.lastBody, "tools.1.type").String())
+				require.Equal(t, "server", gjson.GetBytes(upstream.lastBody, "tools.1.execution").String())
+				require.Equal(t, "custom_tool_call", gjson.GetBytes(upstream.lastBody, "input.0.type").String())
+				require.Equal(t, "SELECT 1", gjson.GetBytes(upstream.lastBody, "input.0.input").String())
+			}
+			require.Equal(t, "custom_tool_call", gjson.Get(recorder.Body.String(), "output.0.type").String())
+			require.Equal(t, "SELECT 2", gjson.Get(recorder.Body.String(), "output.0.input").String())
+		})
+	}
 }

@@ -220,7 +220,7 @@ func compactSummaryText(value any) string {
 
 func isOpenAICompactionType(value string) bool {
 	switch strings.TrimSpace(value) {
-	case "compaction", "compaction_summary":
+	case "compaction", "compaction_summary", "context_compaction":
 		return true
 	default:
 		return false

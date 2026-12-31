@@ -17,7 +17,15 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 	isOpus55 := claude.IsOpus55(req.Model)
 	isSonnet55 := claude.IsSonnet55(req.Model)
 	isHaiku55 := claude.IsHaiku55(req.Model)
-	system, messages, err := convertResponsesInputToAnthropic(req.Instructions, req.Input, isOpus55 || isSonnet55 || isHaiku55)
+	effectiveTools, err := EffectiveResponsesTools(req)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := typedNamespacePlan(effectiveTools)
+	if err != nil {
+		return nil, err
+	}
+	system, messages, err := plan.convertInputToAnthropic(req.Instructions, req.Input, isOpus55 || isSonnet55 || isHaiku55)
 	if err != nil {
 		return nil, err
 	}
@@ -27,6 +35,7 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 		Messages:    messages,
 		Temperature: req.Temperature,
 		TopP:        req.TopP,
+		StopSeqs:    req.StopSequences,
 		Stream:      req.Stream,
 	}
 
@@ -43,18 +52,23 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 		out.MaxTokens = 8192
 	}
 
-	// Convert tools
-	if len(req.Tools) > 0 {
-		out.Tools = convertResponsesToAnthropicTools(req.Tools)
-	}
-
-	// Convert tool_choice (reverse of convertAnthropicToolChoiceToResponses)
-	if len(req.ToolChoice) > 0 {
-		tc, err := convertResponsesToAnthropicToolChoice(req.ToolChoice)
+	allowed, mode := plan.allowedTools(plan.flatten(effectiveTools), req.ToolChoice)
+	out.Tools = convertResponsesToAnthropicTools(allowed)
+	if mode != "" {
+		if len(out.Tools) > 0 {
+			if mode == "required" {
+				mode = "any"
+			}
+			out.ToolChoice, _ = json.Marshal(map[string]string{"type": mode})
+		}
+	} else if tcRaw := normalizedRawJSON(req.ToolChoice); len(tcRaw) > 0 {
+		out.Tools, out.ToolChoice, err = convertResponsesToAnthropicToolChoiceWithTools(tcRaw, out.Tools, len(effectiveTools) > 0)
 		if err != nil {
 			return nil, fmt.Errorf("convert tool_choice: %w", err)
 		}
-		out.ToolChoice = tc
+	}
+	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls {
+		out.ToolChoice = applyAnthropicDisableParallelToolUse(out.ToolChoice, len(out.Tools) > 0)
 	}
 
 	// The 5.5 models reject manual thinking. Opus/Sonnet 5.5 additionally reject
@@ -130,20 +144,71 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 		return out, nil
 	}
 
+	// Newer Claude families supporting xhigh (Opus 4.7/4.8/5, Sonnet 5, Fable/Mythos 5)
+	// reject manual thinking (enabled + budget_tokens) and temperature/top_p.
+	if claudeModelSupportsXHighEffort(req.Model) {
+		out.Temperature = nil
+		out.TopP = nil
+		if req.Reasoning != nil && req.Reasoning.Effort != "" {
+			effort := mapResponsesEffortToAdaptiveAnthropic(req.Reasoning.Effort)
+			if effort != "" {
+				out.Thinking = &AnthropicThinking{Type: "adaptive"}
+				out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
+			}
+		}
+		return out, nil
+	}
+
 	// reasoning.effort → output_config.effort + thinking
 	if req.Reasoning != nil && req.Reasoning.Effort != "" {
 		effort := mapResponsesEffortToAnthropic(req.Reasoning.Effort)
-		out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
-		// Enable thinking for non-low efforts
-		if effort != "low" {
-			out.Thinking = &AnthropicThinking{
-				Type:         "enabled",
-				BudgetTokens: defaultThinkingBudget(effort),
+		if effort != "" {
+			out.OutputConfig = &AnthropicOutputConfig{Effort: effort}
+			// Enable thinking for non-low efforts
+			if effort != "low" {
+				out.Thinking = &AnthropicThinking{
+					Type:         "enabled",
+					BudgetTokens: defaultThinkingBudget(effort),
+				}
 			}
 		}
 	}
+	ensureMaxTokensAboveThinkingBudget(out)
 
 	return out, nil
+}
+
+func claudeModelSupportsXHighEffort(model string) bool {
+	for _, level := range claude.EffortLevelsForModel(model) {
+		if level == "xhigh" {
+			return true
+		}
+	}
+	return false
+}
+
+func mapResponsesEffortToAdaptiveAnthropic(effort string) string {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none":
+		return ""
+	case "minimal":
+		return "low"
+	default:
+		return strings.ToLower(strings.TrimSpace(effort))
+	}
+}
+
+// thinkingBudgetMaxTokensPadding matches antigravity.MaxTokensBudgetPadding so
+// Anthropic never rejects requests where budget_tokens >= max_tokens.
+const thinkingBudgetMaxTokensPadding = 1000
+
+func ensureMaxTokensAboveThinkingBudget(out *AnthropicRequest) {
+	if out == nil || out.Thinking == nil || out.Thinking.Type != "enabled" {
+		return
+	}
+	if budget := out.Thinking.BudgetTokens; budget > 0 && out.MaxTokens <= budget {
+		out.MaxTokens = budget + thinkingBudgetMaxTokensPadding
+	}
 }
 
 // defaultThinkingBudget returns a sensible thinking budget based on effort level.
@@ -165,21 +230,33 @@ func defaultThinkingBudget(effort string) int {
 // mapResponsesEffortToAnthropic converts OpenAI Responses reasoning effort to
 // Anthropic effort levels. Reverse of mapAnthropicEffortToResponses.
 //
-//	low    → low
-//	medium → medium
-//	high   → high
-//	xhigh  → max
+//	none    → "" (do not emit output_config.effort or thinking)
+//	minimal → low
+//	low     → low
+//	medium  → medium
+//	high    → high
+//	xhigh   → max
 func mapResponsesEffortToAnthropic(effort string) string {
-	if effort == "xhigh" {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none":
+		return ""
+	case "minimal":
+		return "low"
+	case "xhigh":
 		return "max"
+	default:
+		return effort
 	}
-	return effort // low→low, medium→medium, high→high, unknown→passthrough
 }
 
 // convertResponsesInputToAnthropic extracts system prompt and messages from
 // a Responses API instructions + input array. Returns the system as raw JSON
 // (for Anthropic's polymorphic system field) and a list of Anthropic messages.
 func convertResponsesInputToAnthropic(instructions string, inputRaw json.RawMessage, preserveThinking bool) (json.RawMessage, []AnthropicMessage, error) {
+	return (namespacePlan{}).convertInputToAnthropic(instructions, inputRaw, preserveThinking)
+}
+
+func (p namespacePlan) convertInputToAnthropic(instructions string, inputRaw json.RawMessage, preserveThinking bool) (json.RawMessage, []AnthropicMessage, error) {
 	var systemParts []string
 	if strings.TrimSpace(instructions) != "" {
 		systemParts = append(systemParts, strings.TrimSpace(instructions))
@@ -196,6 +273,7 @@ func convertResponsesInputToAnthropic(instructions string, inputRaw json.RawMess
 		return system, []AnthropicMessage{{Role: "user", Content: content}}, nil
 	}
 
+	inputRaw, _ = LowerStandaloneFunctionCallOutputs(inputRaw, StandaloneOutputOptions{NonOpenAIUpstream: true})
 	var items []ResponsesInputItem
 	if err := json.Unmarshal(inputRaw, &items); err != nil {
 		return nil, nil, fmt.Errorf("parse responses input: %w", err)
@@ -220,7 +298,7 @@ func convertResponsesInputToAnthropic(instructions string, inputRaw json.RawMess
 			block := AnthropicContentBlock{
 				Type:  "tool_use",
 				ID:    fromResponsesCallIDToAnthropic(item.CallID),
-				Name:  item.Name,
+				Name:  qualifiedToolName(item.Namespace, item.Name),
 				Input: input,
 			}
 			blockJSON, _ := json.Marshal([]AnthropicContentBlock{block})
@@ -229,8 +307,32 @@ func convertResponsesInputToAnthropic(instructions string, inputRaw json.RawMess
 				Content: blockJSON,
 			})
 
-		case item.Type == "function_call_output":
-			// function_call_output → user message with tool_result block
+		case item.Type == "custom_tool_call":
+			inputJSON, _ := json.Marshal(map[string]string{"input": item.Input})
+			block := AnthropicContentBlock{
+				Type:  "tool_use",
+				ID:    fromResponsesCallIDToAnthropic(item.CallID),
+				Name:  p.historyName(item.Namespace, item.Name, true),
+				Input: inputJSON,
+			}
+			blockJSON, _ := json.Marshal([]AnthropicContentBlock{block})
+			messages = append(messages, AnthropicMessage{
+				Role:    "assistant",
+				Content: blockJSON,
+			})
+
+		case item.Type == "function_call_output", item.Type == "custom_tool_call_output":
+			if strings.TrimSpace(item.CallID) == "" {
+				if text := strings.TrimSpace(item.Output); text != "" {
+					content, _ := json.Marshal(text)
+					messages = append(messages, AnthropicMessage{
+						Role:    "user",
+						Content: content,
+					})
+				}
+				continue
+			}
+			// function_call_output / custom_tool_call_output → user message with tool_result block
 			contentJSON := responsesFunctionOutputToAnthropicContent(item)
 			block := AnthropicContentBlock{
 				Type:      "tool_result",
@@ -241,6 +343,23 @@ func convertResponsesInputToAnthropic(instructions string, inputRaw json.RawMess
 			messages = append(messages, AnthropicMessage{
 				Role:    "user",
 				Content: blockJSON,
+			})
+
+		case item.Type == "tool_search_call", item.Type == "tool_search_output":
+			// Discovered tools from tool_search_output are promoted via
+			// EffectiveResponsesTools; server/client search items have no
+			// Anthropic message block equivalent and must not fail the request.
+			continue
+
+		case item.Type == "agent_message":
+			text := agentMessageText(item.Content)
+			if text == "" {
+				continue
+			}
+			content, _ := json.Marshal(text)
+			messages = append(messages, AnthropicMessage{
+				Role:    "user",
+				Content: content,
 			})
 
 		case item.Type == "reasoning":
@@ -624,6 +743,13 @@ func convertResponsesAssistantToAnthropicContent(raw json.RawMessage) (json.RawM
 					Text: p.Text,
 				})
 			}
+		case "refusal":
+			if p.Refusal != "" {
+				blocks = append(blocks, AnthropicContentBlock{
+					Type: "text",
+					Text: p.Refusal,
+				})
+			}
 		}
 	}
 
@@ -718,30 +844,39 @@ func parseContentBlocks(raw json.RawMessage) []AnthropicContentBlock {
 }
 
 // convertResponsesToAnthropicTools maps Responses API tools to Anthropic format.
-// Reverse of convertAnthropicToolsToResponses.
+// Known OpenAI built-in tools without Anthropic equivalents are filtered out;
+// Anthropic native versioned tools and unknown types pass through.
 func convertResponsesToAnthropicTools(tools []ResponsesTool) []AnthropicTool {
 	var out []AnthropicTool
 	for _, t := range tools {
-		switch t.Type {
-		case "web_search", "google_search", "web_search_20250305":
+		toolType := strings.ToLower(strings.TrimSpace(t.Type))
+		if isUnsupportedOpenAIBuiltinToolForAnthropic(toolType) {
+			continue
+		}
+		switch {
+		case toolType == "google_search" || toolType == "web_search_20250305" || strings.HasPrefix(toolType, "web_search"):
 			out = append(out, AnthropicTool{
 				Type: "web_search_20250305",
 				Name: "web_search",
 			})
-		case "function":
+		case toolType == "function":
 			out = append(out, AnthropicTool{
 				Name:        t.Name,
 				Description: t.Description,
 				InputSchema: normalizeAnthropicInputSchema(t.Parameters),
 			})
-		case "custom":
+		case toolType == "custom":
+			schema := normalizeAnthropicInputSchema(t.Parameters)
+			if len(normalizedRawJSON(t.Parameters)) == 0 {
+				schema = json.RawMessage(customToolInputSchema)
+			}
 			out = append(out, AnthropicTool{
 				Name:        t.Name,
 				Description: t.Description,
-				InputSchema: normalizeAnthropicInputSchema(t.Parameters),
+				InputSchema: schema,
 			})
 		default:
-			// Pass through unknown tool types
+			// Pass through Anthropic native versioned tools and unknown tool types.
 			out = append(out, AnthropicTool{
 				Type:        t.Type,
 				Name:        t.Name,
@@ -751,6 +886,30 @@ func convertResponsesToAnthropicTools(tools []ResponsesTool) []AnthropicTool {
 		}
 	}
 	return out
+}
+
+func isUnsupportedOpenAIBuiltinToolForAnthropic(toolType string) bool {
+	switch toolType {
+	case "image_generation",
+		"shell",
+		"apply_patch",
+		"local_shell",
+		"computer",
+		"computer_use",
+		"computer_use_preview",
+		"file_search",
+		"code_interpreter",
+		"mcp",
+		"tool_search",
+		"x_search",
+		"programmatic_tool_calling",
+		"clock",
+		"video_read",
+		"video_metadata":
+		return true
+	default:
+		return false
+	}
 }
 
 // normalizeAnthropicInputSchema ensures input_schema is a valid object schema.
@@ -793,52 +952,120 @@ func normalizeAnthropicInputSchema(schema json.RawMessage) json.RawMessage {
 	return out
 }
 
-// convertResponsesToAnthropicToolChoice maps Responses tool_choice to Anthropic format.
-// Reverse of convertAnthropicToolChoiceToResponses.
-//
-//	"auto"                                     → {"type":"auto"}
-//	"required"                                 → {"type":"any"}
-//	"none"                                     → {"type":"none"}
-//	{"type":"function","name":"X"}                 → {"type":"tool","name":"X"}
-//	{"type":"function","function":{"name":"X"}}     → {"type":"tool","name":"X"} // legacy
-func convertResponsesToAnthropicToolChoice(raw json.RawMessage) (json.RawMessage, error) {
+// convertResponsesToAnthropicToolChoiceWithTools maps Responses tool_choice to
+// Anthropic format, downgrading
+// choices that point at filtered-out OpenAI built-in tools.
+func convertResponsesToAnthropicToolChoiceWithTools(raw json.RawMessage, tools []AnthropicTool, hadInputTools bool) ([]AnthropicTool, json.RawMessage, error) {
+	if hadInputTools && len(tools) == 0 {
+		return nil, nil, nil
+	}
+
 	// Try as string first
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
 		switch s {
 		case "auto":
-			return json.Marshal(map[string]string{"type": "auto"})
+			tc, err := json.Marshal(map[string]string{"type": "auto"})
+			return tools, tc, err
 		case "required":
-			return json.Marshal(map[string]string{"type": "any"})
+			tc, err := json.Marshal(map[string]string{"type": "any"})
+			return tools, tc, err
 		case "none":
-			return json.Marshal(map[string]string{"type": "none"})
+			tc, err := json.Marshal(map[string]string{"type": "none"})
+			return tools, tc, err
 		default:
-			return raw, nil
+			return tools, raw, nil
 		}
 	}
 
-	// Try as object with type=function
-	var tc struct {
-		Type     string `json:"type"`
-		Name     string `json:"name"`
-		Function struct {
-			Name string `json:"name"`
-		} `json:"function"`
+	obj, ok := rawJSONObject(raw)
+	if !ok {
+		return tools, raw, nil
 	}
-	if err := json.Unmarshal(raw, &tc); err == nil && tc.Type == "function" {
-		name := strings.TrimSpace(tc.Name)
+	choiceType := strings.ToLower(strings.TrimSpace(rawString(obj["type"])))
+	switch choiceType {
+	case "function", "custom":
+		name := strings.TrimSpace(rawString(obj["name"]))
 		if name == "" {
-			name = strings.TrimSpace(tc.Function.Name)
+			name = strings.TrimSpace(rawNestedString(obj["function"], "name"))
 		}
 		if name == "" {
-			return raw, nil
+			name = strings.TrimSpace(rawNestedString(obj["custom"], "name"))
 		}
-		return json.Marshal(map[string]string{
+		if name == "" {
+			return tools, raw, nil
+		}
+		name = qualifiedToolName(rawString(obj["namespace"]), name)
+		if hadInputTools && !anthropicToolDeclared(tools, name) {
+			tc, err := json.Marshal(map[string]string{"type": "auto"})
+			return tools, tc, err
+		}
+		tc, err := json.Marshal(map[string]string{
 			"type": "tool",
 			"name": name,
 		})
+		return tools, tc, err
+	case "auto", "any", "none", "tool":
+		return tools, raw, nil
+	default:
+		if choiceType == "google_search" || strings.HasPrefix(choiceType, "web_search") {
+			if anthropicToolDeclared(tools, "web_search") {
+				tc, err := json.Marshal(map[string]string{"type": "tool", "name": "web_search"})
+				return tools, tc, err
+			}
+			if len(tools) == 0 {
+				return tools, nil, nil
+			}
+			tc, err := json.Marshal(map[string]string{"type": "auto"})
+			return tools, tc, err
+		}
+		if isUnsupportedOpenAIBuiltinToolForAnthropic(choiceType) {
+			if len(tools) == 0 {
+				return tools, nil, nil
+			}
+			tc, err := json.Marshal(map[string]string{"type": "auto"})
+			return tools, tc, err
+		}
+		return tools, raw, nil
 	}
+}
 
-	// Pass through unknown
-	return raw, nil
+func anthropicToolDeclared(tools []AnthropicTool, name string) bool {
+	for _, t := range tools {
+		if t.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// applyAnthropicDisableParallelToolUse attaches disable_parallel_tool_use=true
+// to auto/any/tool choices (never to type=none, which rejects the flag).
+func applyAnthropicDisableParallelToolUse(raw json.RawMessage, hasTools bool) json.RawMessage {
+	raw = normalizedRawJSON(raw)
+	if len(raw) == 0 {
+		if !hasTools {
+			return nil
+		}
+		tc, _ := json.Marshal(map[string]any{
+			"type":                      "auto",
+			"disable_parallel_tool_use": true,
+		})
+		return tc
+	}
+	obj, ok := rawJSONObject(raw)
+	if !ok {
+		return raw
+	}
+	switch strings.ToLower(strings.TrimSpace(rawString(obj["type"]))) {
+	case "auto", "any", "tool":
+		obj["disable_parallel_tool_use"] = json.RawMessage("true")
+		out, err := json.Marshal(obj)
+		if err != nil {
+			return raw
+		}
+		return out
+	default:
+		return raw
+	}
 }

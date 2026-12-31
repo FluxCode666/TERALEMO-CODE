@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/tidwall/gjson"
 )
 
@@ -40,7 +41,11 @@ func extractContentModerationInput(protocol string, body []byte, filterReminders
 	case ContentModerationProtocolOpenAIChat:
 		collector.collectLastRoleMessage(gjson.GetBytes(body, "messages"), "user", &parts, &images)
 	case ContentModerationProtocolOpenAIResponses:
-		collector.collectLastResponsesInput(gjson.GetBytes(body, "input"), &parts, &images)
+		input := gjson.GetBytes(body, "input")
+		if !input.Exists() && strings.TrimSpace(gjson.GetBytes(body, "type").String()) == "response.create" {
+			input = gjson.GetBytes(body, "response.input")
+		}
+		collector.collectLastResponsesInput(input, &parts, &images)
 	case ContentModerationProtocolGemini:
 		collector.collectLastGeminiContent(gjson.GetBytes(body, "contents"), &parts, &images)
 	case ContentModerationProtocolOpenAIImages:
@@ -216,25 +221,73 @@ func (collector moderationTextCollector) collectLastResponsesInput(input gjson.R
 	case input.Type == gjson.String:
 		collector.addModerationText(parts, input.String())
 	case input.IsArray():
-		array := input.Array()
-		if len(array) == 0 {
+		last, ok := lastResponsesTurnItem(input)
+		if !ok {
 			return
 		}
-		last := array[len(array)-1]
-		if !collector.isResponsesUserTextItem(last) {
-			return
-		}
-		collector.collectContentValue(last.Get("content"), parts, images)
-		if last.Get("type").String() == "input_text" || last.Get("text").Exists() {
-			collector.collectContentValue(last, parts, images)
-		}
+		collector.collectSingleResponsesItem(last, parts, images)
 	case input.IsObject():
-		if collector.isResponsesUserTextItem(input) {
-			collector.collectContentValue(input.Get("content"), parts, images)
-			if input.Get("type").String() == "input_text" || input.Get("text").Exists() {
-				collector.collectContentValue(input, parts, images)
-			}
+		collector.collectSingleResponsesItem(input, parts, images)
+	}
+}
+
+// lastResponsesTurnItem returns the last input item belonging to the active
+// conversation turn. Trailing configuration_update and system/developer items
+// do not start a model/tool turn, so they must not hide the latest user input.
+func lastResponsesTurnItem(input gjson.Result) (gjson.Result, bool) {
+	var last gjson.Result
+	var found bool
+	input.ForEach(func(_, item gjson.Result) bool {
+		if isResponsesNonTurnItem(item) {
+			return true
 		}
+		last = item
+		found = true
+		return true
+	})
+	return last, found
+}
+
+func isResponsesNonTurnItem(item gjson.Result) bool {
+	if strings.ToLower(strings.TrimSpace(item.Get("type").String())) == responsesConfigurationUpdate {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(item.Get("role").String())) {
+	case "system", "developer":
+		return true
+	}
+	return false
+}
+
+func (collector moderationTextCollector) collectSingleResponsesItem(item gjson.Result, parts *[]string, images *[]string) {
+	if apicompat.IsStandaloneFunctionCallOutput(item) {
+		output := item.Get("output")
+		if !output.IsArray() {
+			collector.collectContentValue(output, parts, images)
+			return
+		}
+		output.ForEach(func(_, part gjson.Result) bool {
+			if strings.TrimSpace(part.Get("type").Str) == "encrypted_content" {
+				value := part.Get("encrypted_content")
+				if value.Type == gjson.String && apicompat.IsLikelyPlaintextAgentEncryptedContent(value.Str) {
+					collector.addModerationText(parts, value.Str)
+				}
+			} else {
+				collector.collectContentValue(part, parts, images)
+			}
+			return true
+		})
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(item.Get("type").String()), "function_call_output") {
+		return
+	}
+	if !collector.isResponsesUserTextItem(item) {
+		return
+	}
+	collector.collectContentValue(item.Get("content"), parts, images)
+	if item.Get("type").String() == "input_text" || item.Get("text").Exists() {
+		collector.collectContentValue(item, parts, images)
 	}
 }
 

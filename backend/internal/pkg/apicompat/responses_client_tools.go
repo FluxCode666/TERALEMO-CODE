@@ -125,7 +125,7 @@ func AdaptResponsesClientTools(req map[string]any) (ResponsesClientToolMapping, 
 	if changed {
 		req["tools"] = lowered
 	}
-	historyChanged, err := rewriteClientToolHistory(req["input"], &adapter)
+	historyChanged, err := rewriteClientToolHistory(req, &adapter)
 	if err != nil {
 		return ResponsesClientToolMapping{}, false, err
 	}
@@ -188,20 +188,15 @@ func AdaptResponsesClientToolsWithInheritedMapping(
 		return AdaptResponsesClientTools(req)
 	}
 
-	changed, err := rewriteClientToolHistory(req["input"], &inherited)
+	_, inputPresent := req["input"]
+	if len(inherited.NamespaceTools) > 0 {
+		(namespacePlan{names: inherited.NamespaceTools}).rewriteHistory(req["input"])
+	}
+	changed, err := rewriteClientToolHistory(req, &inherited)
 	if err != nil {
 		return ResponsesClientToolMapping{}, false, err
 	}
-	if len(inherited.NamespaceTools) > 0 {
-		before := changed
-		rewriteNamespaceQualifiedCalls(req["input"], inherited.NamespaceTools)
-		// Namespace rewriting does not currently report whether it changed a
-		// value. A retained namespace mapping is only used for follow-up
-		// history, so conservatively rebuild the request when input exists.
-		if _, inputPresent := req["input"]; inputPresent && !before {
-			changed = true
-		}
-	}
+	changed = changed || (len(inherited.NamespaceTools) > 0 && inputPresent)
 	if rewriteClientToolChoice(req, &inherited) {
 		changed = true
 	}
@@ -216,7 +211,27 @@ func copyClientTool(tool map[string]any) map[string]any {
 	return copy
 }
 
-func rewriteClientToolHistory(value any, adapter *ResponsesClientToolMapping) (bool, error) {
+func isServerExecutedToolSearchItem(item map[string]any, typ string) bool {
+	if typ != "tool_search_call" && typ != "tool_search_output" {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(stringValue(item["execution"])), "server") {
+		return false
+	}
+	if raw, exists := item["call_id"]; exists && raw != nil {
+		callID, ok := raw.(string)
+		if !ok || strings.TrimSpace(callID) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func rewriteClientToolHistory(req map[string]any, adapter *ResponsesClientToolMapping) (bool, error) {
+	value, exists := req["input"]
+	if !exists || value == nil {
+		return false, nil
+	}
 	changed := false
 	var visit func(any) error
 	visit = func(value any) error {
@@ -273,6 +288,37 @@ func rewriteClientToolHistory(value any, adapter *ResponsesClientToolMapping) (b
 			}
 		}
 		return nil
+	}
+	// Server-executed tool_search items have no client call_id. Their discovered
+	// tools have already been promoted into req["tools"]; drop the server items
+	// here so function-only upstreams never receive call_id-less tool items.
+	if adapter.ToolSearch {
+		switch items := value.(type) {
+		case []any:
+			filtered := make([]any, 0, len(items))
+			dropped := false
+			for _, rawItem := range items {
+				if item, ok := rawItem.(map[string]any); ok {
+					typ := strings.TrimSpace(stringValue(item["type"]))
+					if isServerExecutedToolSearchItem(item, typ) {
+						dropped = true
+						continue
+					}
+				}
+				filtered = append(filtered, rawItem)
+			}
+			if dropped {
+				req["input"] = filtered
+				value = filtered
+				changed = true
+			}
+		case map[string]any:
+			typ := strings.TrimSpace(stringValue(items["type"]))
+			if isServerExecutedToolSearchItem(items, typ) {
+				req["input"] = []any{}
+				return true, nil
+			}
+		}
 	}
 	if err := visit(value); err != nil {
 		return false, err
@@ -384,7 +430,7 @@ func isResponsesToolOutputContent(output any) bool {
 			return false
 		}
 		switch stringValue(typed["type"]) {
-		case "input_text", "input_image", "input_file":
+		case "input_text", "input_image", "input_file", "input_audio":
 		default:
 			return false
 		}
@@ -440,6 +486,9 @@ func rewriteClientToolChoice(req map[string]any, adapter *ResponsesClientToolMap
 	}
 	typ := strings.TrimSpace(stringValue(choice["type"]))
 	name := strings.TrimSpace(stringValue(choice["name"]))
+	if typ == "allowed_tools" && (len(adapter.NamespaceTools) > 0 || len(adapter.CustomTools) > 0 || adapter.ToolSearch) {
+		return rewriteLoweredAllowedTools(choice, adapter)
+	}
 	if typ == "custom" && adapter.CustomTools[name] {
 		choice["type"] = "function"
 		return true
@@ -616,7 +665,11 @@ func (r *ResponsesClientToolStreamRestorer) Restore(event ResponsesStreamEvent) 
 				if input != "" {
 					emit(ResponsesStreamEvent{Type: "response.custom_tool_call_input.delta", OutputIndex: call.outputIdx, ItemID: call.clientItemID, Delta: input})
 				}
-				emit(ResponsesStreamEvent{Type: "response.custom_tool_call_input.done", OutputIndex: call.outputIdx, ItemID: call.clientItemID, CallID: call.callID, Name: call.name, Input: input})
+				name := call.name
+				if ns, ok := r.adapter.NamespaceTools[name]; ok {
+					name = ns.Name
+				}
+				emit(ResponsesStreamEvent{Type: "response.custom_tool_call_input.done", OutputIndex: call.outputIdx, ItemID: call.clientItemID, CallID: call.callID, Name: name, Input: input})
 			}
 			return out
 		}
@@ -845,7 +898,7 @@ func (r *ResponsesClientToolStreamRestorer) restoreNamespaceEvent(event Response
 	if len(r.adapter.NamespaceTools) == 0 {
 		return event
 	}
-	if event.Item != nil && event.Item.Type == "function_call" {
+	if event.Item != nil && (event.Item.Type == "function_call" || event.Item.Type == "custom_tool_call") {
 		if name, ok := r.adapter.NamespaceTools[event.Item.Name]; ok {
 			event.Item.Name, event.Item.Namespace = name.Name, name.Namespace
 		}
@@ -856,6 +909,10 @@ func (r *ResponsesClientToolStreamRestorer) restoreNamespaceEvent(event Response
 		}
 	}
 	return event
+}
+
+func (m *ResponsesClientToolMapping) RestoreOutput(outputs []ResponsesOutput) {
+	restoreResponsesOutputClientTools(outputs, m)
 }
 
 func restoreResponsesOutputClientTools(outputs []ResponsesOutput, adapter *ResponsesClientToolMapping) {
@@ -876,7 +933,7 @@ func restoreResponsesOutputClientTools(outputs []ResponsesOutput, adapter *Respo
 			output.Name = ""
 			output.Namespace = ""
 		}
-		if name, ok := adapter.NamespaceTools[output.Name]; ok && output.Type == "function_call" {
+		if name, ok := adapter.NamespaceTools[output.Name]; ok && (output.Type == "function_call" || output.Type == "custom_tool_call") {
 			output.Name, output.Namespace = name.Name, name.Namespace
 		}
 	}

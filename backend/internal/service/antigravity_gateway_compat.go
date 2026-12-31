@@ -32,14 +32,16 @@ const (
 const antigravityCompatMaxTokens = 64000
 
 type antigravityCompatRequest struct {
-	protocol        antigravityCompatProtocol
-	originalBody    []byte
-	claudeBody      []byte
-	originalModel   string
-	clientStream    bool
-	includeUsage    bool
-	startTime       time.Time
-	reasoningEffort *string
+	protocol              antigravityCompatProtocol
+	originalBody          []byte
+	claudeBody            []byte
+	originalModel         string
+	clientStream          bool
+	includeUsage          bool
+	startTime             time.Time
+	reasoningEffort       *string
+	clientReasoningEffort string
+	clientTools           apicompat.ResponsesClientToolMapping
 }
 
 type antigravityCompatUpstreamCall struct {
@@ -87,14 +89,15 @@ func (s *AntigravityGatewayService) ForwardAsChatCompletions(
 	}
 
 	return s.forwardAntigravityCompat(ctx, c, account, antigravityCompatRequest{
-		protocol:        antigravityCompatChatCompletions,
-		originalBody:    body,
-		claudeBody:      claudeBody,
-		originalModel:   request.Model,
-		clientStream:    request.Stream,
-		includeUsage:    request.StreamOptions != nil && request.StreamOptions.IncludeUsage,
-		startTime:       time.Now(),
-		reasoningEffort: extractCCReasoningEffortFromBody(body),
+		protocol:              antigravityCompatChatCompletions,
+		originalBody:          body,
+		claudeBody:            claudeBody,
+		originalModel:         request.Model,
+		clientStream:          request.Stream,
+		includeUsage:          request.StreamOptions != nil && request.StreamOptions.IncludeUsage,
+		startTime:             time.Now(),
+		reasoningEffort:       extractCCReasoningEffortFromBody(body),
+		clientReasoningEffort: request.ReasoningEffort,
 	})
 }
 
@@ -118,6 +121,20 @@ func (s *AntigravityGatewayService) ForwardAsResponses(
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", "model is required")
 	}
 
+	tools, err := apicompat.EffectiveResponsesTools(&request)
+	if err != nil {
+		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+	}
+	mapping := apicompat.ResponsesClientToolMapping{NamespaceTools: apicompat.NamespaceToolNames(tools)}
+	for flat, child := range mapping.NamespaceTools {
+		if child.Custom {
+			if mapping.CustomTools == nil {
+				mapping.CustomTools = make(map[string]bool)
+			}
+			mapping.CustomTools[flat] = true
+		}
+	}
+	updatedEffort := mergeResponsesConfigurationEffort(&request, body, nil, "")
 	claudeRequest, err := apicompat.ResponsesToAnthropicRequest(&request)
 	if err != nil {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -128,14 +145,27 @@ func (s *AntigravityGatewayService) ForwardAsResponses(
 		return nil, fmt.Errorf("marshal anthropic request: %w", err)
 	}
 
+	reasoningEffort := ExtractResponsesReasoningEffortFromBody(body)
+	if updatedEffort {
+		reasoningEffort = nil
+		if claudeRequest.OutputConfig != nil {
+			reasoningEffort = NormalizeClaudeOutputEffort(claudeRequest.OutputConfig.Effort)
+		}
+	}
+	clientEffort := ""
+	if request.Reasoning != nil {
+		clientEffort = request.Reasoning.Effort
+	}
 	return s.forwardAntigravityCompat(ctx, c, account, antigravityCompatRequest{
-		protocol:        antigravityCompatResponses,
-		originalBody:    body,
-		claudeBody:      claudeBody,
-		originalModel:   request.Model,
-		clientStream:    request.Stream,
-		startTime:       time.Now(),
-		reasoningEffort: ExtractResponsesReasoningEffortFromBody(body),
+		protocol:              antigravityCompatResponses,
+		originalBody:          body,
+		claudeBody:            claudeBody,
+		originalModel:         request.Model,
+		clientStream:          request.Stream,
+		startTime:             time.Now(),
+		reasoningEffort:       reasoningEffort,
+		clientReasoningEffort: clientEffort,
+		clientTools:           mapping,
 	})
 }
 
@@ -212,10 +242,18 @@ func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request body")
 	}
 
+	// ResponsesToAnthropicRequest omits thinking for none and folds minimal to
+	// low without thinking; for Gemini targets restore disabled thinking so the
+	// variant picker chooses -low instead of defaulting to -high. Never inject
+	// disabled thinking for Claude targets.
+	thinkingForLevel := claudeRequest.Thinking
+	if isAntigravityGeminiModel(request.originalModel) && isAntigravityMinimalEffort(request.clientReasoningEffort) {
+		thinkingForLevel = &antigravity.ThinkingConfig{Type: "disabled"}
+	}
 	mappedModel := s.getMappedModelForThinkingLevel(
 		account,
 		request.originalModel,
-		geminiThinkingLevelFromClaudeThinking(claudeRequest.Thinking),
+		geminiThinkingLevelFromClaudeThinking(thinkingForLevel),
 	)
 	if mappedModel == "" {
 		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalFeatureGate)
@@ -437,13 +475,13 @@ func (s *AntigravityGatewayService) consumeAntigravityCompatSuccess(
 				call.request.includeUsage,
 			)
 		}
-		return s.handleResponsesStreamingFromAntigravity(c, resp, call.request.startTime, call.request.originalModel)
+		return s.handleResponsesStreamingFromAntigravity(c, resp, call.request.startTime, call.request.originalModel, call.request.clientTools)
 	}
 
 	if call.request.protocol == antigravityCompatChatCompletions {
 		return s.handleChatCompletionsNonStreamingFromAntigravity(c, resp, call.request.startTime, call.request.originalModel)
 	}
-	return s.handleResponsesNonStreamingFromAntigravity(c, resp, call.request.startTime, call.request.originalModel)
+	return s.handleResponsesNonStreamingFromAntigravity(c, resp, call.request.startTime, call.request.originalModel, call.request.clientTools)
 }
 
 func (s *AntigravityGatewayService) handleAntigravityCompatHTTPError(
@@ -585,6 +623,7 @@ func (s *AntigravityGatewayService) handleResponsesNonStreamingFromAntigravity(
 	resp *http.Response,
 	startTime time.Time,
 	originalModel string,
+	mapping apicompat.ResponsesClientToolMapping,
 ) (*antigravityStreamResult, error) {
 	claudeResponse, result, err := s.collectClaudeStreamResponse(c, resp, startTime, originalModel)
 	if err != nil {
@@ -594,7 +633,9 @@ func (s *AntigravityGatewayService) handleResponsesNonStreamingFromAntigravity(
 	if json.Unmarshal(claudeResponse, &anthropicResponse) != nil {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
 	}
-	c.JSON(http.StatusOK, apicompat.AnthropicToResponsesResponse(&anthropicResponse))
+	response := apicompat.AnthropicToResponsesResponse(&anthropicResponse)
+	mapping.RestoreOutput(response.Output)
+	c.JSON(http.StatusOK, response)
 	return result, nil
 }
 
@@ -613,4 +654,13 @@ func (s *AntigravityGatewayService) mapAntigravityCompatCollectionError(c *gin.C
 		return s.writeAntigravityCompatError(c, http.StatusBadGateway, "response_too_large", "Upstream response line too long")
 	}
 	return s.writeAntigravityCompatError(c, http.StatusBadGateway, "upstream_error", "Failed to parse upstream response")
+}
+
+func isAntigravityMinimalEffort(effort string) bool {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none", "minimal":
+		return true
+	default:
+		return false
+	}
 }

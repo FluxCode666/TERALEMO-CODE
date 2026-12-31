@@ -281,3 +281,49 @@ func TestStripOpenAIResponsesInputNamespacesKeepsToolCallNamespaces(t *testing.T
 		require.False(t, gjson.GetBytes(strippedAll, "input."+strconv.Itoa(index)+".namespace").Exists())
 	}
 }
+
+func TestShouldKeepOpenAIResponsesExternalMessageNamespaces(t *testing.T) {
+	oauth := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	apiKey := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+	flattenOAuth := &Account{
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeOAuth,
+		Extra:    map[string]any{"openai_responses_flatten_namespaces": true},
+	}
+
+	require.True(t, shouldKeepOpenAIResponsesExternalMessageNamespaces(apiKey, OpenAIUpstreamTransportHTTPSSE, false, false))
+	require.False(t, shouldKeepOpenAIResponsesExternalMessageNamespaces(apiKey, OpenAIUpstreamTransportHTTPSSE, false, true))
+	require.True(t, shouldKeepOpenAIResponsesExternalMessageNamespaces(oauth, OpenAIUpstreamTransportHTTPSSE, false, false))
+	require.False(t, shouldKeepOpenAIResponsesExternalMessageNamespaces(oauth, OpenAIUpstreamTransportHTTPSSE, false, true))
+	require.False(t, shouldKeepOpenAIResponsesExternalMessageNamespaces(flattenOAuth, OpenAIUpstreamTransportHTTPSSE, false, false))
+	require.False(t, shouldKeepOpenAIResponsesExternalMessageNamespaces(nil, OpenAIUpstreamTransportHTTPSSE, false, false))
+}
+
+func TestStripOpenAIResponsesInputNamespacesWithOptionsAPIKeyKeepsStandaloneOutput(t *testing.T) {
+	apiKey := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+	body := []byte(`{
+		"model":"gpt-5.4",
+		"tools":[{"type":"function","name":"ping","parameters":{"type":"object","properties":{}}}],
+		"input":[
+			{"type":"function_call","namespace":"drop_call","call_id":"call_1","name":"ping","arguments":"{}"},
+			{"type":"function_call_output","namespace":"agent","name":"goal_objective","output":[{"type":"encrypted_content","encrypted_content":"abc"}]},
+			{"type":"function_call_output","call_id":"call_1","namespace":"drop_paired","name":"ping","output":"ok"},
+			{"type":"message","role":"user","namespace":"drop_msg","content":"hi"}
+		]
+	}`)
+
+	keepToolCalls := shouldKeepOpenAIResponsesToolCallNamespaces(apiKey, OpenAIUpstreamTransportHTTPSSE, false, false, body)
+	keepExternal := shouldKeepOpenAIResponsesExternalMessageNamespaces(apiKey, OpenAIUpstreamTransportHTTPSSE, false, false)
+	require.False(t, keepToolCalls)
+	require.True(t, keepExternal)
+
+	stripped, err := stripOpenAIResponsesInputNamespacesWithOptions(body, openAIResponsesInputNamespaceStripOptions{
+		keepToolCallNamespaces:        keepToolCalls,
+		keepExternalMessageNamespaces: keepExternal,
+	})
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(stripped, "input.0.namespace").Exists())
+	require.Equal(t, "agent", gjson.GetBytes(stripped, "input.1.namespace").String())
+	require.False(t, gjson.GetBytes(stripped, "input.2.namespace").Exists())
+	require.False(t, gjson.GetBytes(stripped, "input.3.namespace").Exists())
+}

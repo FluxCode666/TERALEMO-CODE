@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 )
 
 var (
@@ -273,29 +275,52 @@ func extractResponses(value any) []promptSegment {
 			case string:
 				result = append(result, promptSegment{text: entry, user: true, role: "user"})
 			case map[string]any:
-				role := strings.ToLower(stringValue(entry["role"]))
-				if role != "" && !isClientInstructionRole(role) {
-					continue
-				}
-				if content, exists := entry["content"]; exists {
-					for _, text := range contentTexts(content) {
-						result = append(result, promptSegment{text: text, user: role == "" || role == "user", role: role})
-					}
-				} else if text := stringValue(entry["text"]); text != "" {
-					result = append(result, promptSegment{text: text, user: role == "" || role == "user", role: role})
-				}
+				result = append(result, extractResponsesItem(entry)...)
 			}
 		}
 		return result
 	case map[string]any:
-		role := strings.ToLower(stringValue(typed["role"]))
-		if role != "" && !isClientInstructionRole(role) {
-			return nil
-		}
-		return promptSegmentsForRole(contentTexts(typed["content"]), role)
+		return extractResponsesItem(typed)
 	default:
 		return nil
 	}
+}
+
+func extractResponsesItem(entry map[string]any) []promptSegment {
+	if isStandaloneFunctionCallOutputItem(entry) {
+		return userPromptSegments(contentTextsWithStandaloneOutput(entry["output"], true))
+	}
+	if strings.EqualFold(stringValue(entry["type"]), "function_call_output") {
+		return nil
+	}
+	role := strings.ToLower(stringValue(entry["role"]))
+	if role != "" && !isClientInstructionRole(role) {
+		return nil
+	}
+	if content, exists := entry["content"]; exists {
+		return promptSegmentsForRole(contentTexts(content), role)
+	}
+	if text := stringValue(entry["text"]); text != "" {
+		return []promptSegment{{text: text, user: role == "" || role == "user", role: role}}
+	}
+	return nil
+}
+
+// isStandaloneFunctionCallOutputItem mirrors apicompat.IsStandaloneFunctionCallOutput
+// for decoded JSON maps: type=function_call_output, absent/null/blank call_id,
+// and non-empty string name. Paired tool outputs (with call_id) stay excluded.
+func isStandaloneFunctionCallOutputItem(entry map[string]any) bool {
+	if entry == nil || stringValue(entry["type"]) != "function_call_output" {
+		return false
+	}
+	if raw, exists := entry["call_id"]; exists && raw != nil {
+		callID, ok := raw.(string)
+		if !ok || strings.TrimSpace(callID) != "" {
+			return false
+		}
+	}
+	name, ok := entry["name"].(string)
+	return ok && strings.TrimSpace(name) != ""
 }
 
 func isClientInstructionRole(role string) bool {
@@ -483,6 +508,10 @@ func looksLikeMediaPayload(value string) bool {
 }
 
 func contentTexts(value any) []string {
+	return contentTextsWithStandaloneOutput(value, false)
+}
+
+func contentTextsWithStandaloneOutput(value any, standalone bool) []string {
 	switch typed := value.(type) {
 	case string:
 		return []string{typed}
@@ -493,7 +522,15 @@ func contentTexts(value any) []string {
 			if !ok {
 				continue
 			}
-			typeName := strings.ToLower(stringValue(object["type"]))
+			typeName := stringValue(object["type"])
+			if standalone && typeName == "encrypted_content" {
+				text, _ := object["encrypted_content"].(string)
+				if apicompat.IsLikelyPlaintextAgentEncryptedContent(text) {
+					result = append(result, text)
+				}
+				continue
+			}
+			typeName = strings.ToLower(typeName)
 			if typeName != "" && typeName != "text" && typeName != "input_text" && typeName != "output_text" {
 				continue
 			}

@@ -249,6 +249,9 @@ type ResponsesRequest struct {
 	ServiceTier        string              `json:"service_tier,omitempty"`
 	PromptCacheKey     string              `json:"prompt_cache_key,omitempty"`
 	PreviousResponseID string              `json:"previous_response_id,omitempty"`
+	// StopSequences carries Chat Completions `stop` through to Anthropic
+	// without serializing an unsupported `stop` field to OpenAI /v1/responses.
+	StopSequences []string `json:"-"`
 }
 
 // ResponsesReasoning configures reasoning effort in the Responses API.
@@ -279,25 +282,47 @@ type ResponsesInputItem struct {
 	// type=function_call
 	CallID    string `json:"call_id,omitempty"`
 	Name      string `json:"name,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
 	ID        string `json:"id,omitempty"`
 
-	// type=function_call_output
+	// type=custom_tool_call
+	Input string `json:"input,omitempty"`
+
+	// type=function_call_output / custom_tool_call_output
 	Output    string `json:"output,omitempty"`
 	outputRaw json.RawMessage
+}
+
+func (i ResponsesInputItem) MarshalJSON() ([]byte, error) {
+	type alias ResponsesInputItem
+	if i.Type == "custom_tool_call" && i.Input == "" {
+		return json.Marshal(struct {
+			alias
+			Input string `json:"input"`
+		}{alias: alias(i)})
+	}
+	return json.Marshal(alias(i))
 }
 
 func (i *ResponsesInputItem) UnmarshalJSON(data []byte) error {
 	type alias ResponsesInputItem
 	var wire struct {
 		*alias
-		Output json.RawMessage `json:"output"`
+		Arguments json.RawMessage `json:"arguments"`
+		Output    json.RawMessage `json:"output"`
 	}
 
 	*i = ResponsesInputItem{}
 	wire.alias = (*alias)(i)
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
+	}
+
+	if args := bytes.TrimSpace(wire.Arguments); len(args) > 0 && !bytes.Equal(args, []byte("null")) {
+		if err := json.Unmarshal(args, &i.Arguments); err != nil {
+			i.Arguments = string(args)
+		}
 	}
 
 	output := bytes.TrimSpace(wire.Output)
@@ -313,13 +338,28 @@ func (i *ResponsesInputItem) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ResponsesAnnotation describes an inline citation annotation on output_text.
+type ResponsesAnnotation struct {
+	Type       string `json:"type"` // "url_citation"
+	URL        string `json:"url,omitempty"`
+	Title      string `json:"title,omitempty"`
+	StartIndex int    `json:"start_index,omitempty"`
+	EndIndex   int    `json:"end_index,omitempty"`
+}
+
 // ResponsesContentPart is a typed content part in a Responses message.
 type ResponsesContentPart struct {
-	PromptCacheBreakpoint json.RawMessage `json:"prompt_cache_breakpoint,omitempty"`
-	Type                  string          `json:"type"` // "input_text" | "output_text" | "refusal" | "input_image" | "input_file"
-	Text                  string          `json:"text,omitempty"`
-	Refusal               string          `json:"refusal,omitempty"`   // type=refusal
-	ImageURL              string          `json:"image_url,omitempty"` // data URI for input_image
+	PromptCacheBreakpoint json.RawMessage       `json:"prompt_cache_breakpoint,omitempty"`
+	Type                  string                `json:"type"` // "input_text" | "output_text" | "refusal" | "input_image" | "input_file" | "input_audio"
+	Text                  string                `json:"text,omitempty"`
+	Refusal               string                `json:"refusal,omitempty"`   // type=refusal
+	ImageURL              string                `json:"image_url,omitempty"` // data URI or URL for input_image
+	Detail                string                `json:"detail,omitempty"`    // "auto" | "low" | "high" for input_image
+	Annotations           []ResponsesAnnotation `json:"annotations,omitempty"`
+
+	// input_audio fields.
+	AudioURL   string          `json:"audio_url,omitempty"`
+	InputAudio *ChatInputAudio `json:"input_audio,omitempty"`
 
 	// input_file fields.
 	Filename string `json:"filename,omitempty"`
@@ -334,6 +374,11 @@ type ResponsesTool struct {
 	Description string          `json:"description,omitempty"`
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 	Strict      *bool           `json:"strict,omitempty"`
+	Format      json.RawMessage `json:"format,omitempty"` // type=custom
+
+	// type=web_search
+	SearchContextSize string          `json:"search_context_size,omitempty"`
+	UserLocation      json.RawMessage `json:"user_location,omitempty"`
 
 	// type=namespace 的子工具列表（tools 与 children 二选一，语义相同）。
 	Tools    []ResponsesTool `json:"tools,omitempty"`
@@ -417,6 +462,9 @@ type ResponsesOutput struct {
 	Arguments string `json:"arguments,omitempty"`
 	// 来源为 namespace 子工具时的归属命名空间（codex 按 namespace+name 路由该调用）。
 	Namespace string `json:"namespace,omitempty"`
+	// Preserve the upstream encryption marker, including explicit null/[];
+	// omitting it can make sealed arguments appear to be plaintext.
+	EncryptedFunctionArgs json.RawMessage `json:"encrypted_function_args,omitempty"`
 
 	// type=custom_tool_call（custom/freeform 工具，input 为自由文本）
 	Input string `json:"input,omitempty"`
@@ -431,6 +479,12 @@ type ResponsesOutput struct {
 // 序列化，输出逐字节不变。
 func (o ResponsesOutput) MarshalJSON() ([]byte, error) {
 	type responsesOutputAlias ResponsesOutput
+	if o.Type == "custom_tool_call" && o.Input == "" {
+		return json.Marshal(struct {
+			responsesOutputAlias
+			Input string `json:"input"`
+		}{responsesOutputAlias: responsesOutputAlias(o)})
+	}
 	if o.Type != "tool_search_call" {
 		return json.Marshal(responsesOutputAlias(o))
 	}
@@ -623,11 +677,12 @@ type ResponsesStreamEvent struct {
 	// response.output_item.added / response.output_item.done
 	Item *ResponsesOutput `json:"item,omitempty"`
 
-	// response.output_text.delta / response.output_text.done
+	// response.output_text.delta / response.output_text.done / response.refusal.done
 	OutputIndex  int    `json:"output_index,omitempty"`
 	ContentIndex int    `json:"content_index,omitempty"`
 	Delta        string `json:"delta,omitempty"`
 	Text         string `json:"text,omitempty"`
+	Refusal      string `json:"refusal,omitempty"`
 	ItemID       string `json:"item_id,omitempty"`
 
 	// response.function_call_arguments.delta / done
@@ -645,6 +700,10 @@ type ResponsesStreamEvent struct {
 	// response.content_part.added / done and
 	// response.reasoning_summary_part.added / done
 	Part *ResponsesContentPart `json:"part,omitempty"`
+
+	// response.output_text.annotation.added
+	AnnotationIndex int                  `json:"annotation_index,omitempty"`
+	Annotation      *ResponsesAnnotation `json:"annotation,omitempty"`
 
 	// error event fields
 	Code  string `json:"code,omitempty"`
@@ -676,10 +735,13 @@ type ChatCompletionsRequest struct {
 	Tools               []ChatTool         `json:"tools,omitempty"`
 	ParallelToolCalls   *bool              `json:"parallel_tool_calls,omitempty"`
 	ToolChoice          json.RawMessage    `json:"tool_choice,omitempty"`
-	ReasoningEffort     string             `json:"reasoning_effort,omitempty"` // "low" | "medium" | "high" | "xhigh"
+	ReasoningEffort     string             `json:"reasoning_effort,omitempty"` // "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+	Verbosity           string             `json:"verbosity,omitempty"`        // "low" | "medium" | "high"
 	ServiceTier         string             `json:"service_tier,omitempty"`
+	PromptCacheKey      string             `json:"prompt_cache_key,omitempty"`
 	Stop                json.RawMessage    `json:"stop,omitempty"` // string or []string
 	ResponseFormat      json.RawMessage    `json:"response_format,omitempty"`
+	WebSearchOptions    json.RawMessage    `json:"web_search_options,omitempty"`
 
 	// Legacy function calling (deprecated but still supported)
 	Functions    []ChatFunction  `json:"functions,omitempty"`
@@ -691,16 +753,31 @@ type ChatStreamOptions struct {
 	IncludeUsage bool `json:"include_usage,omitempty"`
 }
 
+// ChatAnnotation describes an inline citation annotation in Chat Completions responses.
+type ChatAnnotation struct {
+	Type        string           `json:"type"` // "url_citation"
+	URLCitation *ChatURLCitation `json:"url_citation,omitempty"`
+}
+
+// ChatURLCitation holds the URL citation payload of a ChatAnnotation.
+type ChatURLCitation struct {
+	URL        string `json:"url"`
+	Title      string `json:"title,omitempty"`
+	StartIndex int    `json:"start_index"`
+	EndIndex   int    `json:"end_index"`
+}
+
 // ChatMessage is a single message in the Chat Completions conversation.
 type ChatMessage struct {
-	Role             string          `json:"role"` // "system" | "user" | "assistant" | "tool" | "function"
-	Content          json.RawMessage `json:"content,omitempty"`
-	Refusal          string          `json:"refusal,omitempty"`
-	ReasoningContent string          `json:"reasoning_content,omitempty"`
-	Reasoning        string          `json:"reasoning,omitempty"`
-	Name             string          `json:"name,omitempty"`
-	ToolCalls        []ChatToolCall  `json:"tool_calls,omitempty"`
-	ToolCallID       string          `json:"tool_call_id,omitempty"`
+	Role             string           `json:"role"` // "system" | "developer" | "user" | "assistant" | "tool" | "function"
+	Content          json.RawMessage  `json:"content,omitempty"`
+	Refusal          string           `json:"refusal,omitempty"`
+	ReasoningContent string           `json:"reasoning_content,omitempty"`
+	Reasoning        string           `json:"reasoning,omitempty"`
+	Name             string           `json:"name,omitempty"`
+	ToolCalls        []ChatToolCall   `json:"tool_calls,omitempty"`
+	ToolCallID       string           `json:"tool_call_id,omitempty"`
+	Annotations      []ChatAnnotation `json:"annotations,omitempty"`
 
 	// Legacy function calling
 	FunctionCall *ChatFunctionCall `json:"function_call,omitempty"`
@@ -709,10 +786,18 @@ type ChatMessage struct {
 // ChatContentPart is a typed content part in a multi-modal message.
 type ChatContentPart struct {
 	PromptCacheBreakpoint json.RawMessage `json:"prompt_cache_breakpoint,omitempty"`
-	Type                  string          `json:"type"` // "text" | "image_url" | "file"
+	Type                  string          `json:"type"` // "text" | "image_url" | "file" | "input_audio" | "refusal"
 	Text                  string          `json:"text,omitempty"`
+	Refusal               string          `json:"refusal,omitempty"`
 	ImageURL              *ChatImageURL   `json:"image_url,omitempty"`
 	File                  *ChatFile       `json:"file,omitempty"`
+	InputAudio            *ChatInputAudio `json:"input_audio,omitempty"`
+}
+
+// ChatInputAudio contains base64-encoded audio input for Chat Completions.
+type ChatInputAudio struct {
+	Data   string `json:"data"`
+	Format string `json:"format"` // "wav" | "mp3"
 }
 
 // ChatImageURL contains the URL for an image content part.
@@ -730,8 +815,9 @@ type ChatFile struct {
 
 // ChatTool describes a tool available to the model.
 type ChatTool struct {
-	Type     string        `json:"type"` // "function" | "web_search" | "code_execution" | "x_search"
-	Function *ChatFunction `json:"function,omitempty"`
+	Type     string          `json:"type"` // "function" | "custom" | "web_search" | "code_execution" | "x_search"
+	Function *ChatFunction   `json:"function,omitempty"`
+	Custom   *ChatCustomTool `json:"custom,omitempty"`
 
 	// type=x_search
 	AllowedXHandles          []string `json:"allowed_x_handles,omitempty"`
@@ -740,6 +826,13 @@ type ChatTool struct {
 	ToDate                   string   `json:"to_date,omitempty"`
 	EnableImageUnderstanding *bool    `json:"enable_image_understanding,omitempty"`
 	EnableVideoUnderstanding *bool    `json:"enable_video_understanding,omitempty"`
+}
+
+// ChatCustomTool describes a Chat Completions custom (freeform/grammar) tool.
+type ChatCustomTool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Format      json.RawMessage `json:"format,omitempty"`
 }
 
 // ChatFunction describes a function tool definition.
@@ -753,10 +846,37 @@ type ChatFunction struct {
 // ChatToolCall represents a tool call made by the assistant.
 // Index is only populated in streaming chunks (omitted in non-streaming responses).
 type ChatToolCall struct {
-	Index    *int             `json:"index,omitempty"`
-	ID       string           `json:"id,omitempty"`
-	Type     string           `json:"type,omitempty"` // "function"
-	Function ChatFunctionCall `json:"function"`
+	Index    *int                `json:"index,omitempty"`
+	ID       string              `json:"id,omitempty"`
+	Type     string              `json:"type,omitempty"` // "function" | "custom"
+	Function ChatFunctionCall    `json:"function"`
+	Custom   *ChatCustomToolCall `json:"custom,omitempty"`
+}
+
+// ChatCustomToolCall contains the custom tool name and freeform input.
+type ChatCustomToolCall struct {
+	Name  string `json:"name,omitempty"`
+	Input string `json:"input"`
+}
+
+// MarshalJSON omits the value-typed Function field when serializing a custom
+// tool call, keeping function tool calls and existing field access unchanged.
+func (c ChatToolCall) MarshalJSON() ([]byte, error) {
+	if c.Type == "custom" || c.Custom != nil {
+		return json.Marshal(struct {
+			Index  *int                `json:"index,omitempty"`
+			ID     string              `json:"id,omitempty"`
+			Type   string              `json:"type,omitempty"`
+			Custom *ChatCustomToolCall `json:"custom,omitempty"`
+		}{
+			Index:  c.Index,
+			ID:     c.ID,
+			Type:   c.Type,
+			Custom: c.Custom,
+		})
+	}
+	type alias ChatToolCall
+	return json.Marshal(alias(c))
 }
 
 // ChatFunctionCall contains the function name and arguments.
@@ -834,12 +954,13 @@ type ChatChunkChoice struct {
 
 // ChatDelta carries incremental content in a streaming chunk.
 type ChatDelta struct {
-	Role             string         `json:"role,omitempty"`
-	Content          *string        `json:"content,omitempty"` // pointer: omit when not present, null vs "" matters
-	Refusal          *string        `json:"refusal,omitempty"`
-	ReasoningContent *string        `json:"reasoning_content,omitempty"`
-	Reasoning        *string        `json:"reasoning,omitempty"`
-	ToolCalls        []ChatToolCall `json:"tool_calls,omitempty"`
+	Role             string           `json:"role,omitempty"`
+	Content          *string          `json:"content,omitempty"` // pointer: omit when not present, null vs "" matters
+	Refusal          *string          `json:"refusal,omitempty"`
+	ReasoningContent *string          `json:"reasoning_content,omitempty"`
+	Reasoning        *string          `json:"reasoning,omitempty"`
+	ToolCalls        []ChatToolCall   `json:"tool_calls,omitempty"`
+	Annotations      []ChatAnnotation `json:"annotations,omitempty"`
 }
 
 func (m ChatMessage) reasoningText() string {

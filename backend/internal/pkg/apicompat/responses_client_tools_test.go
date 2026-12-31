@@ -475,11 +475,13 @@ func TestAdaptResponsesClientTools_NormalizesCustomToolOutput(t *testing.T) {
 				map[string]any{"type": "input_text", "text": "ok"},
 				map[string]any{"type": "input_image", "image_url": "https://example.com/image.png"},
 				map[string]any{"type": "input_file", "file_id": "file_123"},
+				map[string]any{"type": "input_audio", "audio_url": "data:audio/wav;base64,UklGRg=="},
 			},
 			wantOutput: []any{
 				map[string]any{"type": "input_text", "text": "ok"},
 				map[string]any{"type": "input_image", "image_url": "https://example.com/image.png"},
 				map[string]any{"type": "input_file", "file_id": "file_123"},
+				map[string]any{"type": "input_audio", "audio_url": "data:audio/wav;base64,UklGRg=="},
 			},
 		},
 		{name: "ordinary object is stringified", output: map[string]any{"ok": true}, wantOutput: `{"ok":true}`},
@@ -714,4 +716,42 @@ func TestResponsesClientToolStreamRestorer_RestoresAllTerminalEvents(t *testing.
 			require.False(t, gjson.GetBytes(restored[0], "response.output.0.arguments").Exists())
 		})
 	}
+}
+
+func TestAdaptResponsesClientTools_ServerToolSearchWithoutCallIDPromotesDiscoveries(t *testing.T) {
+	req := map[string]any{
+		"model": "gpt-5.4",
+		"tools": []any{
+			map[string]any{"type": "tool_search", "execution": "server"},
+		},
+		"input": []any{
+			map[string]any{"type": "message", "role": "user", "content": "find weather tool"},
+			map[string]any{"type": "tool_search_call", "id": "tsc_1", "execution": "server", "arguments": map[string]any{"paths": []any{"weather"}}},
+			map[string]any{
+				"type":      "tool_search_output",
+				"id":        "tso_1",
+				"execution": "server",
+				"status":    "completed",
+				"tools": []any{
+					map[string]any{"type": "function", "name": "get_weather", "parameters": map[string]any{"type": "object", "properties": map[string]any{}}},
+				},
+			},
+		},
+	}
+
+	mapping, changed, err := AdaptResponsesClientTools(req)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.True(t, mapping.ToolSearch)
+
+	tools := requireResponsesClientToolValue[[]any](t, req["tools"])
+	require.Len(t, tools, 2)
+	require.Equal(t, toolSearchProxyName, requireResponsesClientToolValue[map[string]any](t, tools[0])["name"])
+	discovered := requireResponsesClientToolValue[map[string]any](t, tools[1])
+	require.Equal(t, "function", discovered["type"])
+	require.Equal(t, "get_weather", discovered["name"])
+
+	input := requireResponsesClientToolValue[[]any](t, req["input"])
+	require.Len(t, input, 1)
+	require.Equal(t, "message", requireResponsesClientToolValue[map[string]any](t, input[0])["type"])
 }

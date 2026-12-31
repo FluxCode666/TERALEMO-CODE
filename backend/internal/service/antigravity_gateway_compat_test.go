@@ -1027,3 +1027,67 @@ func TestAntigravityCompatEmptyAfterKeepaliveReportsStreamError(t *testing.T) {
 		})
 	}
 }
+
+func TestAntigravityCompat_NoneAndMinimalEffortSelectLowForGeminiAndSkipDisabledForClaude(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	account := &Account{
+		ID:          3758,
+		Name:        "antigravity-effort",
+		Platform:    PlatformAntigravity,
+		Type:        AccountTypeOAuth,
+		Status:      StatusActive,
+		Concurrency: 1,
+		Credentials: map[string]any{
+			"access_token": "stale-token",
+			"project_id":   "project-3758",
+			"model_mapping": map[string]any{
+				"gemini-3.8-flash-low":  "gemini-3.8-flash-low",
+				"gemini-3.8-flash-high": "gemini-3.8-flash-high",
+				"claude-sonnet-4-6":     "claude-sonnet-4-6",
+			},
+		},
+	}
+
+	for _, effort := range []string{"none", "minimal"} {
+		t.Run("chat_gemini_"+effort, func(t *testing.T) {
+			upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+			svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+			body := []byte(`{"model":"gemini-3.8-flash","reasoning_effort":"` + effort + `","messages":[{"role":"user","content":"hi"}]}`)
+			c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
+
+			_, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, nil)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Len(t, upstream.requestBodies, 1)
+			require.Equal(t, "gemini-3.8-flash-low", gjson.GetBytes(upstream.requestBodies[0], "model").String())
+		})
+
+		t.Run("responses_gemini_"+effort, func(t *testing.T) {
+			upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+			svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+			body := []byte(`{"model":"gemini-3.8-flash","reasoning":{"effort":"` + effort + `"},"input":"hi"}`)
+			c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/responses", body)
+
+			_, err := svc.ForwardAsResponses(context.Background(), c, account, body, nil)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Len(t, upstream.requestBodies, 1)
+			require.Equal(t, "gemini-3.8-flash-low", gjson.GetBytes(upstream.requestBodies[0], "model").String())
+		})
+	}
+
+	t.Run("chat_claude_none_does_not_inject_disabled_thinking", func(t *testing.T) {
+		upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+		svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+		body := []byte(`{"model":"claude-sonnet-4-6","reasoning_effort":"none","messages":[{"role":"user","content":"hi"}]}`)
+		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
+
+		_, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, nil)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Len(t, upstream.requestBodies, 1)
+		require.Equal(t, "claude-sonnet-4-6", gjson.GetBytes(upstream.requestBodies[0], "model").String())
+		require.False(t, gjson.GetBytes(upstream.requestBodies[0], "request.generationConfig.thinkingConfig").Exists())
+	})
+}

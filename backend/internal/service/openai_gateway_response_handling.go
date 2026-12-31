@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,10 +46,10 @@ type openaiNonStreamingResult struct {
 }
 
 func (s *OpenAIGatewayService) handleStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, startTime time.Time, originalModel, mappedModel string) (*openaiStreamingResult, error) {
-	return s.handleStreamingResponseWithReasoning(ctx, resp, c, account, startTime, originalModel, mappedModel, "")
+	return s.handleStreamingResponseWithReasoningAndRequest(ctx, resp, c, account, startTime, originalModel, mappedModel, "", nil)
 }
 
-func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, startTime time.Time, originalModel, mappedModel, reasoningEffort string) (*openaiStreamingResult, error) {
+func (s *OpenAIGatewayService) handleStreamingResponseWithReasoningAndRequest(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, startTime time.Time, originalModel, mappedModel, reasoningEffort string, retry *openAIEncryptedRetry) (*openaiStreamingResult, error) {
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
 		observer = beginUpstreamResponseModelObservation(c)
@@ -252,6 +253,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	responsesSemanticOutputSeen := false
 	capacityFailoverSuppressedLogged := false
 	failedMessage := ""
+	var encryptedFailure openAIEncryptedRejection
 	clientOutputStarted := false
 	codexFailureTerminal := account != nil && account.IsOpenAIOAuthLike()
 	upstreamRequestID := strings.TrimSpace(resp.Header.Get("x-request-id"))
@@ -410,7 +412,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			return resultWithUsage(), fmt.Errorf("stream usage incomplete: missing terminal event")
 		}
 		if sawFailedEvent {
-			return resultWithUsage(), fmt.Errorf("upstream response failed: %s", failedMessage)
+			return resultWithUsage(), openAIEncryptedRequestError(fmt.Errorf("upstream response failed: %s", failedMessage), encryptedFailure != "")
 		}
 		logOpenAISuccessMissingUsage(ctx, c, account, resp, usage, terminalEventType, clientDisconnected)
 		return resultWithUsage(), nil
@@ -498,6 +500,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				bareErrorPayload = nil
 				bareErrorAccountSideEffectsPending = false
 				failedMessage = ""
+				encryptedFailure = ""
 			}
 			if codexFailureTerminal && sawBareError && !sawResponseFailed && eventType != "response.failed" {
 				suppressCurrentEvent = true
@@ -558,6 +561,17 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 						return
 					}
 				}
+				if account != nil && account.Platform == PlatformOpenAI {
+					encryptedFailure = retry.classify(dataBytes, failedMessage)
+				}
+				// Codex OAuth may follow a bare error with a successful terminal.
+				if !outputStarted && !cyberHit && (eventType != "error" || !codexFailureTerminal) && encryptedFailure != "" {
+					if err := s.recoverOpenAIEncryptedContent(c, account, retry, encryptedFailure, resp, dataBytes, failedMessage, usage); err != nil {
+						sawFailedEvent = true
+						streamEarlyErr = err
+						return
+					}
+				}
 				if outputStarted && !cyberHit {
 					if codexFailureTerminal && eventType == "error" {
 						// OpenAI commonly follows a bare error with response.failed.
@@ -585,7 +599,8 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 					}
 					if shouldFailover {
 						sawFailedEvent = true
-						streamEarlyErr = s.newOpenAIStreamFailoverErrorWithModel(c, account, false, upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
+						failoverErr := s.newOpenAIStreamFailoverErrorWithModel(c, account, false, upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
+						streamEarlyErr = openAIEncryptedRequestError(failoverErr, encryptedFailure != "")
 						return
 					}
 					if !cyberHit && !sawBareError {
@@ -595,14 +610,13 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 							// antigravity 先例），否则透传命中的 failed 在监控中不可见。
 							s.recordOpenAIStreamUpstreamError(c, account, false, upstreamRequestID, "http_error", dataBytes, failedMessage)
 							MarkResponseCommitted(c)
-							c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-							c.JSON(status, gin.H{
+							writeOpenAIResponseError(c, status, gin.H{
 								"error": gin.H{
 									"type":    errType,
 									"message": errMsg,
 								},
 							})
-							streamEarlyErr = fmt.Errorf("upstream response failed: passthrough rule matched message=%s", errMsg)
+							streamEarlyErr = openAIEncryptedRequestError(fmt.Errorf("upstream response failed: passthrough rule matched message=%s", errMsg), encryptedFailure != "")
 							return
 						}
 					}
@@ -915,7 +929,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 
 		case <-intervalCh:
 			if failureDelivered {
-				return resultWithUsage(), fmt.Errorf("upstream response failed: %s", failedMessage)
+				return resultWithUsage(), openAIEncryptedRequestError(fmt.Errorf("upstream response failed: %s", failedMessage), encryptedFailure != "")
 			}
 			lastRead := time.Unix(0, atomic.LoadInt64(&lastReadAt))
 			if time.Since(lastRead) < streamInterval {
@@ -1603,6 +1617,10 @@ func openAICacheCreationTokensFromUsage(value gjson.Result) int {
 }
 
 func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, originalModel, mappedModel string) (*openaiNonStreamingResult, error) {
+	return s.handleNonStreamingResponseWithRetry(ctx, resp, c, account, originalModel, mappedModel, nil)
+}
+
+func (s *OpenAIGatewayService) handleNonStreamingResponseWithRetry(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, originalModel, mappedModel string, retry *openAIEncryptedRetry) (*openaiNonStreamingResult, error) {
 	body, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
 	if err != nil {
 		return nil, err
@@ -1617,12 +1635,6 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 		observer.ObserveOpenAI(body, strings.TrimSpace(gjson.GetBytes(body, "type").String()))
 	}
 
-	// Detect SSE responses for ALL account types via Content-Type header.
-	// Some OpenAI-compatible upstreams (including other sub2api instances)
-	// may return SSE even when stream=false was requested.
-	if isEventStreamResponse(resp.Header) {
-		return s.handleSSEToJSON(resp, c, account, body, originalModel, mappedModel)
-	}
 	// bodyLooksLikeSSE is a line-level heuristic: real SSE framing requires
 	// "data:"/"event:" field names at the very start of a physical line. A
 	// plain bytes.Contains scan would also match ordinary JSON responses
@@ -1631,13 +1643,27 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	// misrouted into handleSSEToJSON and lose their usage accounting.
 	bodyLooksLikeSSE := bodyHasSSEFraming(body)
 
+	// Detect SSE responses for ALL account types via Content-Type header.
+	// Some OpenAI-compatible upstreams (including other sub2api instances)
+	// may return SSE even when stream=false was requested.
+	if isEventStreamResponse(resp.Header) {
+		// A complete JSON document can arrive with text/event-stream; prefer the
+		// JSON path when it carries usage so the SSE bridge does not record zero usage.
+		if bodyLooksLikeSSE {
+			return s.handleSSEToJSONWithRetry(resp, c, account, body, originalModel, mappedModel, retry)
+		}
+		if _, usageOK := extractOpenAIUsageFromJSONBytes(body); !usageOK {
+			return s.handleSSEToJSONWithRetry(resp, c, account, body, originalModel, mappedModel, retry)
+		}
+	}
+
 	// For OAuth accounts, also fall back to a body-content heuristic because
 	// the upstream may omit the Content-Type header while still sending SSE.
 	// This heuristic is NOT applied to API-key accounts to avoid false
 	// positives on JSON responses that coincidentally contain "data:" or
 	// "event:" in their text content.
 	if account.Type == AccountTypeOAuth && bodyLooksLikeSSE {
-		return s.handleSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+		return s.handleSSEToJSONWithRetry(resp, c, account, body, originalModel, mappedModel, retry)
 	}
 	if account != nil && account.IsGrok() && isOpenAIResponsesCompactPath(c) {
 		body, err = convertGrokResponseToOpenAICompact(body)
@@ -1649,7 +1675,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	usageValue, usageOK := extractOpenAIUsageFromJSONBytes(body)
 	if !usageOK {
 		if bodyLooksLikeSSE {
-			return s.handleSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+			return s.handleSSEToJSONWithRetry(resp, c, account, body, originalModel, mappedModel, retry)
 		}
 		return nil, fmt.Errorf("parse response: invalid json response")
 	}
@@ -1684,6 +1710,12 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 		if upstreamType := resp.Header.Get("Content-Type"); upstreamType != "" {
 			contentType = upstreamType
 		}
+	}
+	// The body was accepted as JSON above; override any upstream text/event-stream
+	// header copied by WriteFilteredHeaders because c.Data keeps an existing header.
+	if isEventStreamResponse(resp.Header) {
+		contentType = "application/json"
+		c.Writer.Header().Set("Content-Type", contentType)
 	}
 
 	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
@@ -1722,6 +1754,10 @@ func bodyHasSSEFraming(body []byte) bool {
 }
 
 func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Context, account *Account, body []byte, originalModel, mappedModel string) (*openaiNonStreamingResult, error) {
+	return s.handleSSEToJSONWithRetry(resp, c, account, body, originalModel, mappedModel, nil)
+}
+
+func (s *OpenAIGatewayService) handleSSEToJSONWithRetry(resp *http.Response, c *gin.Context, account *Account, body []byte, originalModel, mappedModel string, retry *openAIEncryptedRetry) (*openaiNonStreamingResult, error) {
 	bodyText := string(body)
 	terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
 	if terminalOK && (terminalType == "response.failed" || terminalType == "error") {
@@ -1732,10 +1768,22 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		if compactErr := newOpenAICompactFallbackSignal(c, terminalPayload, msg); compactErr != nil {
 			return nil, compactErr
 		}
-		if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, false, terminalType, terminalPayload, msg, mappedModel); failoverErr != nil {
-			return nil, failoverErr
+		var rejection openAIEncryptedRejection
+		if account != nil && account.Platform == PlatformOpenAI {
+			rejection = retry.classify(terminalPayload, msg)
 		}
-		return nil, s.writeOpenAINonStreamingProtocolError(resp, c, msg)
+		if rejection != "" && retry != nil && !openAIStreamClientOutputStarted(c, false) {
+			if cyber, _, _ := detectOpenAICyberPolicy(terminalPayload); !cyber {
+				usage := s.parseSSEUsageFromBody(bodyText)
+				if err := s.recoverOpenAIEncryptedContent(c, account, retry, rejection, resp, terminalPayload, msg, usage); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, false, terminalType, terminalPayload, msg, mappedModel); failoverErr != nil {
+			return nil, openAIEncryptedRequestError(failoverErr, rejection != "")
+		}
+		return nil, openAIEncryptedRequestError(s.writeOpenAINonStreamingProtocolError(resp, c, msg), rejection != "")
 	}
 	finalResponse, ok := extractCodexFinalResponse(bodyText)
 
@@ -1794,6 +1842,9 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		}
 	}
 	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
+		// 上游的 Content-Type（text/event-stream）已复制到响应头，而 c.Data
+		// 不会覆盖已存在的 Content-Type，这里需显式设置为聚合后的类型。
+		c.Writer.Header().Set("Content-Type", contentType)
 		c.Data(resp.StatusCode, contentType, body)
 	}
 
@@ -1852,7 +1903,7 @@ func buildOpenAIResponseFailedSSE(responseID, model string, createdAt int64, sou
 		code = strings.TrimSpace(gjson.GetBytes(source, "response.error.code").String())
 	}
 	if code == "" {
-		code = "upstream_error"
+		code = firstNonEmptyString(gjson.GetBytes(source, "code").String(), "upstream_error")
 	}
 	message := extractOpenAISSEErrorMessage(source)
 	if message == "" {
@@ -1862,6 +1913,12 @@ func buildOpenAIResponseFailedSSE(responseID, model string, createdAt int64, sou
 		message = "Upstream response failed"
 	}
 	errorBody := gin.H{"code": code, "message": message}
+	for _, path := range []string{"error.param", "response.error.param", "param"} {
+		if param := gjson.GetBytes(source, path); param.Exists() {
+			errorBody["param"] = param.Value()
+			break
+		}
+	}
 	if errorType != "" {
 		errorBody["type"] = errorType
 	}
@@ -2101,6 +2158,48 @@ func (r *responsesStreamOutputItems) Count() int {
 	return len(r.items)
 }
 
+// Keep opaque fields from done items. A missing sibling or a missing field
+// can be repaired from its own stream, never from a different call at that index.
+func supplementPartialOutput(raw json.RawMessage, partial apicompat.ResponsesOutput) json.RawMessage {
+	if len(raw) == 0 {
+		encoded, _ := json.Marshal(partial)
+		return encoded
+	}
+	item := gjson.ParseBytes(raw)
+	if item.Get("type").String() != partial.Type {
+		return raw
+	}
+	if id := item.Get("id").String(); id != "" && partial.ID != "" && id != partial.ID {
+		return raw
+	}
+	var patched []byte
+	var err error
+	switch partial.Type {
+	case "custom_tool_call":
+		if id := item.Get("call_id").String(); id != "" && partial.CallID != "" && id != partial.CallID {
+			return raw
+		}
+		if input := item.Get("input"); input.Exists() && (input.String() != "" || partial.Input == "") {
+			return raw
+		}
+		patched, err = sjson.SetBytes(raw, "input", partial.Input)
+	case "message":
+		content := item.Get("content")
+		if content.Get(`#(type=="refusal")`).Exists() {
+			return raw
+		}
+		if content.IsArray() {
+			patched, err = sjson.SetBytes(raw, "content.-1", partial.Content[0])
+		} else {
+			patched, err = sjson.SetBytes(raw, "content", partial.Content)
+		}
+	}
+	if err != nil || patched == nil {
+		return raw
+	}
+	return patched
+}
+
 // BuildOutput returns the remembered items ordered by output_index.
 func (r *responsesStreamOutputItems) BuildOutput() ([]byte, bool) {
 	if !r.HasItems() {
@@ -2150,6 +2249,11 @@ func normalizeResponsesStreamingTerminalOutput(data []byte, acc *apicompat.Buffe
 	// Same precedence as reconstructResponseOutputFromSSE: the items the stream
 	// actually reported win over anything rebuilt from deltas. Image generation
 	// items arrive as done events too, so imageOutputs would duplicate them here.
+	if doneItems.HasItems() {
+		for index, partial := range acc.PartialOutputs() {
+			doneItems.items[index] = supplementPartialOutput(doneItems.items[index], partial)
+		}
+	}
 	if reconstructed, ok := doneItems.BuildOutput(); ok {
 		outputJSON = reconstructed
 	} else if reconstructed, ok := buildResponsesOutputJSON(acc, imageOutputs); ok {
@@ -2166,7 +2270,9 @@ func responsesStreamEventMayContributeToOutput(eventType string) bool {
 	switch eventType {
 	case "response.output_text.delta",
 		"response.output_item.added",
-		"response.function_call_arguments.delta",
+		"response.function_call_arguments.delta", "response.function_call_arguments.done",
+		"response.custom_tool_call_input.delta", "response.custom_tool_call_input.done",
+		"response.refusal.delta", "response.refusal.done", "response.content_part.done",
 		"response.reasoning_summary_text.delta":
 		return true
 	default:
@@ -2183,9 +2289,11 @@ func responsesStreamEventMayContributeToOutput(eventType string) bool {
 // delta 事件，部分上游只在 added 事件中携带完整 item。
 func collectRawResponsesOutputItemsFromSSE(bodyText string) ([]byte, bool) {
 	var items []json.RawMessage
+	var indexes []int
+	var partial *apicompat.BufferedResponseAccumulator
 	seen := make(map[string]struct{})
 	hasCompactionItem := false
-	appendItem := func(item gjson.Result) {
+	appendItem := func(item gjson.Result, index int) {
 		if !item.Exists() || !item.IsObject() {
 			return
 		}
@@ -2201,16 +2309,31 @@ func collectRawResponsesOutputItemsFromSSE(bodyText string) ([]byte, bool) {
 			hasCompactionItem = true
 		}
 		items = append(items, json.RawMessage(item.Raw))
+		indexes = append(indexes, index)
 	}
 	forEachOpenAISSEFrame(bodyText, func(eventType string, data []byte) {
 		data = []byte(openAICompatPayloadWithEventType(string(data), eventType))
 		if normalized, changed := normalizeCompletedImageGenerationStatus(data); changed {
 			data = normalized
 		}
-		if eventType != "response.output_item.done" {
+		if eventType == "response.output_item.done" {
+			appendItem(gjson.GetBytes(data, "item"), int(gjson.GetBytes(data, "output_index").Int()))
 			return
 		}
-		appendItem(gjson.GetBytes(data, "item"))
+		if eventType == "response.output_item.added" && gjson.GetBytes(data, "item.type").String() != "custom_tool_call" {
+			return
+		}
+		switch eventType {
+		case "response.output_item.added", "response.refusal.delta", "response.refusal.done", "response.content_part.done",
+			"response.custom_tool_call_input.delta", "response.custom_tool_call_input.done":
+			var event apicompat.ResponsesStreamEvent
+			if json.Unmarshal(data, &event) == nil {
+				if partial == nil {
+					partial = apicompat.NewBufferedResponseAccumulator()
+				}
+				partial.ProcessEvent(&event)
+			}
+		}
 	})
 	// done 事件未携带 compaction item 时再看 added：覆盖"其他 item 有 done、
 	// compaction 只在 added 中"的混合形态；done 已含 compaction 时跳过，
@@ -2224,11 +2347,33 @@ func collectRawResponsesOutputItemsFromSSE(bodyText string) ([]byte, bool) {
 			if !isResponsesCompactionItemType(item.Get("type").String()) {
 				return
 			}
-			appendItem(item)
+			appendItem(item, int(gjson.GetBytes(data, "output_index").Int()))
 		})
 	}
 	if len(items) == 0 {
 		return nil, false
+	}
+	partials := partial.PartialOutputs()
+	for i, index := range indexes {
+		if part, ok := partials[index]; ok {
+			items[i] = supplementPartialOutput(items[i], part)
+			delete(partials, index)
+		}
+	}
+	if len(partials) > 0 {
+		missing := make([]int, 0, len(partials))
+		for index := range partials {
+			missing = append(missing, index)
+		}
+		sort.Ints(missing)
+		for _, index := range missing {
+			pos := 0
+			for pos < len(indexes) && indexes[pos] < index {
+				pos++
+			}
+			indexes = slices.Insert(indexes, pos, index)
+			items = slices.Insert(items, pos, supplementPartialOutput(nil, partials[index]))
+		}
 	}
 	outputJSON, err := json.Marshal(items)
 	if err != nil {
@@ -2237,11 +2382,12 @@ func collectRawResponsesOutputItemsFromSSE(bodyText string) ([]byte, bool) {
 	return outputJSON, true
 }
 
-// isResponsesCompactionItemType reports whether the item type is the Codex
-// remote-compact result item ("compaction", upstream alias "compaction_summary").
+// isResponsesCompactionItemType reports whether the item type is a Codex
+// remote-compact result item ("compaction", "compaction_summary", or
+// "context_compaction").
 func isResponsesCompactionItemType(itemType string) bool {
 	switch strings.TrimSpace(itemType) {
-	case "compaction", "compaction_summary":
+	case "compaction", "compaction_summary", "context_compaction":
 		return true
 	default:
 		return false

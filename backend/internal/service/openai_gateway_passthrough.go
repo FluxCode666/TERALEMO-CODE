@@ -60,27 +60,72 @@ func adaptOpenAIResponsesClientTools(body []byte) ([]byte, apicompat.ResponsesCl
 	return rebuilt, mapping, nil
 }
 
-func needsOpenAIResponsesClientToolAdaptation(body []byte) bool {
-	needsAdaptation := false
-	var visit func(gjson.Result) bool
-	visit = func(value gjson.Result) bool {
-		if value.IsObject() {
-			switch strings.TrimSpace(value.Get("type").String()) {
-			case "custom", "custom_tool_call", "custom_tool_call_output",
-				"tool_search", "tool_search_call", "tool_search_output":
-				needsAdaptation = true
-				return false
-			}
-		}
-		if value.IsObject() || value.IsArray() {
-			value.ForEach(func(_, child gjson.Result) bool {
-				return visit(child)
-			})
-		}
-		return !needsAdaptation
+func openAIResponsesToolsNeedClientToolAdaptation(tools gjson.Result) bool {
+	if !tools.IsArray() {
+		return false
 	}
-	visit(gjson.ParseBytes(body))
-	return needsAdaptation
+	found := false
+	tools.ForEach(func(_, tool gjson.Result) bool {
+		if !tool.IsObject() {
+			return true
+		}
+		switch strings.TrimSpace(tool.Get("type").String()) {
+		case "custom", "tool_search":
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func openAIResponsesInputItemNeedsClientToolAdaptation(item gjson.Result) bool {
+	if !item.IsObject() {
+		return false
+	}
+	switch strings.TrimSpace(item.Get("type").String()) {
+	case "custom_tool_call", "custom_tool_call_output", "tool_search_call", "tool_search_output":
+		return true
+	case "additional_tools":
+		return openAIResponsesToolsNeedClientToolAdaptation(item.Get("tools"))
+	default:
+		return false
+	}
+}
+
+func needsOpenAIResponsesClientToolAdaptation(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	root := parseRawJSONView(body)
+	if !root.IsObject() {
+		return false
+	}
+	if openAIResponsesToolsNeedClientToolAdaptation(root.Get("tools")) {
+		return true
+	}
+	if toolChoice := root.Get("tool_choice"); toolChoice.IsObject() {
+		switch strings.TrimSpace(toolChoice.Get("type").String()) {
+		case "custom", "tool_search":
+			return true
+		}
+	}
+	input := root.Get("input")
+	if input.IsObject() {
+		return openAIResponsesInputItemNeedsClientToolAdaptation(input)
+	}
+	if !input.IsArray() {
+		return false
+	}
+	found := false
+	input.ForEach(func(_, item gjson.Result) bool {
+		if openAIResponsesInputItemNeedsClientToolAdaptation(item) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 func openAIResponsesClientToolMapping(c *gin.Context) (apicompat.ResponsesClientToolMapping, bool) {
@@ -178,7 +223,12 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		if normalized {
 			body = normalizedBody
 		}
-		reqStream = gjson.GetBytes(body, "stream").Bool()
+		// 上游 ChatGPT internal API 要求 stream=true，但下游响应形态必须遵循
+		// 客户端原始的 stream 标志：stream=false 时由非流式分支把上游 SSE
+		// 聚合为单个 JSON。compact 请求始终为非流式。
+		if isOpenAIResponsesCompactPath(c) {
+			reqStream = false
+		}
 
 		accountScopedBody, accountScoped, scopeErr := applyCodexAccountIdentityClientMetadataRaw(body, codexAccountIdentitySource(c, account), getAPIKeyIDFromContext(c))
 		if scopeErr != nil {
@@ -236,7 +286,8 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		}
 	}
 
-	if account != nil && account.Platform == PlatformOpenAI && account.Type == AccountTypeAPIKey &&
+	clearOpenAIResponsesClientToolMapping(c)
+	if shouldAdaptOpenAIResponsesClientToolsForAccount(account) &&
 		!isOpenAIResponsesCompactPath(c) && needsOpenAIResponsesClientToolAdaptation(body) {
 		adaptedBody, mapping, adaptErr := adaptOpenAIResponsesClientTools(body)
 		if adaptErr != nil {
@@ -365,6 +416,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	imageCount := 0
 	var imageOutputSizes []string
 	for {
+		beginUpstreamResponseModelObservation(c)
 		actualModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 		if actualModel == "" {
 			actualModel = reqModel
@@ -969,7 +1021,8 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 	logOpenAIInstructionsRequiredDebug(ctx, c, account, resp.StatusCode, upstreamMsg, requestBody, body)
 	// 错误体虽不会原样透传，运行态账号状态仍需更新，避免粘性路由继续复用
 	// 刚被限流的账号。cyber 例外：不冷却账号。
-	if !cyberHit {
+	encryptedFailure := isOpenAIEncryptedHTTPFailure(account, resp.StatusCode, body, upstreamMsg, requestBody)
+	if !cyberHit && !encryptedFailure {
 		reqModel, _, _ := extractOpenAIRequestMetaFromBody(requestBody)
 		canonicalModel := canonicalOpenAIAccountSchedulingModel(account, reqModel)
 		_ = s.handleOpenAIAccountUpstreamError(ctx, account, resp.StatusCode, resp.Header, body, canonicalModel)
@@ -997,7 +1050,7 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 		writeSanitizedOpenAIPassthroughError(c, resp.StatusCode, resp.Header)
 	}
 
-	return fmt.Errorf("upstream error: %d (client response sanitized)", resp.StatusCode)
+	return openAIEncryptedRequestError(fmt.Errorf("upstream error: %d (client response sanitized)", resp.StatusCode), encryptedFailure)
 }
 
 func isOpenAIPassthroughAllowedRequestHeader(lowerKey string, allowTimeoutHeaders bool) bool {
@@ -1089,7 +1142,7 @@ func openAIStreamEventIsMetadata(eventType string) bool {
 	switch strings.TrimSpace(eventType) {
 	// Queuing and moderation metadata do not commit model output or disarm the
 	// first-output timeout; a following overload must remain safe to retry.
-	case "response.created", "response.queued", "response.in_progress", "response.metadata", "keepalive":
+	case "response.created", "response.queued", "response.in_progress", "response.metadata", "response.compaction.compacting", "keepalive":
 		return true
 	default:
 		return false
@@ -1146,7 +1199,7 @@ func openAIStreamAddedEventStartsClientOutput(payload []byte, eventType string) 
 			return item.Get("arguments").String() != ""
 		case "custom_tool_call":
 			return item.Get("input").String() != ""
-		case "compaction":
+		case "compaction", "context_compaction":
 			return item.Get("encrypted_content").String() != ""
 		default:
 			return true
@@ -1909,6 +1962,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 	semanticOutputSeen := false
 	capacityFailoverSuppressedLogged := false
 	failedMessage := ""
+	encryptedFailure := false
 	clientOutputStarted := false
 	codexFailureTerminal := account != nil && account.Platform == PlatformOpenAI
 	failureDelivered := false
@@ -2090,6 +2144,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 				}
 				responseFailedPending = !codexFailureTerminal || eventType == "response.failed"
 				failedMessage = extractOpenAISSEErrorMessage(dataBytes)
+				encryptedFailure = account != nil && account.Platform == PlatformOpenAI && openAIStreamInvalidEncryptedContentEvent(dataBytes)
 				if failedMessage == "" {
 					failedMessage = "Upstream response failed"
 				}
@@ -2139,8 +2194,8 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 						}
 					}
 					if shouldFailover {
-						return resultWithUsage(),
-							s.newOpenAIStreamFailoverErrorWithModel(c, account, true, upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
+						failoverErr := s.newOpenAIStreamFailoverErrorWithModel(c, account, true, upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
+						return resultWithUsage(), openAIEncryptedRequestError(failoverErr, encryptedFailure)
 					}
 					if !cyberHit && !sawBareError {
 						if status, errType, errMsg, matched := applyOpenAIStreamFailedErrorPassthroughRule(c, account.Platform, dataBytes, failedMessage); matched {
@@ -2148,14 +2203,13 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 							// antigravity 先例），否则透传命中的 failed 在监控中不可见。
 							s.recordOpenAIStreamUpstreamError(c, account, true, upstreamRequestID, "http_error", dataBytes, failedMessage)
 							MarkResponseCommitted(c)
-							c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-							c.JSON(status, gin.H{
+							writeOpenAIResponseError(c, status, gin.H{
 								"error": gin.H{
 									"type":    errType,
 									"message": errMsg,
 								},
 							})
-							return resultWithUsage(), fmt.Errorf("upstream response failed: passthrough rule matched message=%s", errMsg)
+							return resultWithUsage(), openAIEncryptedRequestError(fmt.Errorf("upstream response failed: passthrough rule matched message=%s", errMsg), encryptedFailure)
 						}
 					}
 				}
@@ -2259,7 +2313,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			return resultWithUsage(), nil
 		}
 		if sawFailedEvent {
-			return resultWithUsage(), fmt.Errorf("upstream response failed: %s", failedMessage)
+			return resultWithUsage(), openAIEncryptedRequestError(fmt.Errorf("upstream response failed: %s", failedMessage), encryptedFailure)
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return resultWithUsage(), fmt.Errorf("stream usage incomplete: %w", err)
@@ -2289,7 +2343,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 		return resultWithUsage(), fmt.Errorf("stream read error: %w", err)
 	}
 	if sawFailedEvent {
-		return resultWithUsage(), fmt.Errorf("upstream response failed: %s", failedMessage)
+		return resultWithUsage(), openAIEncryptedRequestError(fmt.Errorf("upstream response failed: %s", failedMessage), encryptedFailure)
 	}
 	if !clientDisconnected && !sawDone && !sawTerminalEvent && ctx.Err() == nil {
 		logger.FromContext(ctx).With(
@@ -2338,7 +2392,15 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 	// Some upstreams (e.g. other sub2api instances) may return SSE even when
 	// stream=false was requested. Without this conversion the client would
 	// receive raw SSE text or a terminal event with empty output.
+	bodyLooksLikeSSE := bodyHasSSEFraming(body)
 	if isEventStreamResponse(resp.Header) {
+		if bodyLooksLikeSSE {
+			return s.handlePassthroughSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+		}
+		if _, usageOK := extractOpenAIUsageFromJSONBytes(body); !usageOK {
+			return s.handlePassthroughSSEToJSON(resp, c, account, body, originalModel, mappedModel)
+		}
+	} else if account != nil && account.Type == AccountTypeOAuth && bodyLooksLikeSSE {
 		return s.handlePassthroughSSEToJSON(resp, c, account, body, originalModel, mappedModel)
 	}
 
@@ -2361,6 +2423,12 @@ func (s *OpenAIGatewayService) handleNonStreamingResponsePassthrough(
 	contentType := resp.Header.Get("Content-Type")
 	if contentType == "" {
 		contentType = "application/json"
+	}
+	// The body was accepted as JSON above; override any upstream text/event-stream
+	// header copied by writeOpenAIPassthroughResponseHeaders because c.Data keeps it.
+	if isEventStreamResponse(resp.Header) {
+		contentType = "application/json"
+		c.Writer.Header().Set("Content-Type", contentType)
 	}
 	if originalModel != "" && mappedModel != "" && originalModel != mappedModel {
 		body = s.replaceModelInResponseBody(body, mappedModel, originalModel)
@@ -2401,10 +2469,11 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 		if compactErr := newOpenAICompactFallbackSignal(c, terminalPayload, msg); compactErr != nil {
 			return nil, compactErr
 		}
+		encryptedFailure := account != nil && account.Platform == PlatformOpenAI && openAIStreamInvalidEncryptedContentEvent(terminalPayload)
 		if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, true, terminalType, terminalPayload, msg, mappedModel); failoverErr != nil {
-			return nil, failoverErr
+			return nil, openAIEncryptedRequestError(failoverErr, encryptedFailure)
 		}
-		return nil, s.writeOpenAINonStreamingProtocolError(resp, c, msg)
+		return nil, openAIEncryptedRequestError(s.writeOpenAINonStreamingProtocolError(resp, c, msg), encryptedFailure)
 	}
 	finalResponse, ok := extractCodexFinalResponse(bodyText)
 
@@ -2453,6 +2522,9 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 		}
 	}
 	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
+		// 上游的 Content-Type（text/event-stream）已复制到响应头，而 c.Data
+		// 不会覆盖已存在的 Content-Type，这里需显式设置为聚合后的类型。
+		c.Writer.Header().Set("Content-Type", contentType)
 		c.Data(resp.StatusCode, contentType, body)
 	}
 

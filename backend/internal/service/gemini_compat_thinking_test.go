@@ -168,6 +168,26 @@ func TestGeminiForwardAsChatCompletions_NonStreamForwardsEffortWithoutThoughts(t
 	require.Equal(t, "ok", gjson.Get(recorder.Body.String(), "choices.0.message.content").String())
 }
 
+func TestGeminiForwardAsChatCompletions_MinimalEffortMapsToMinimalThinkingLevel(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":1}}`)),
+	}}}
+	svc := &GeminiMessagesCompatService{httpUpstream: upstream, cfg: &config.Config{}}
+	body := []byte(`{"model":"gemini-3.8-flash","reasoning_effort":"minimal","messages":[{"role":"user","content":"hi"}]}`)
+	c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
+
+	result, err := svc.ForwardAsChatCompletions(context.Background(), c, geminiCompatThinkingTestAccount(), body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Len(t, upstream.requestBodies, 1)
+	cfg := gjson.GetBytes(upstream.requestBodies[0], "generationConfig.thinkingConfig")
+	require.Equal(t, "minimal", cfg.Get("thinkingLevel").String())
+	require.Equal(t, "minimal", optionalStringValue(result.ReasoningEffort))
+}
+
 func TestGeminiMessagesForward_IncludeThoughtsFollowsClientThinking(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tests := []struct {
