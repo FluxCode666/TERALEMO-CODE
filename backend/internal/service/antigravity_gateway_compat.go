@@ -13,6 +13,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 type antigravityCompatProtocol uint8
@@ -242,18 +243,18 @@ func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request body")
 	}
 
-	// ResponsesToAnthropicRequest omits thinking for none and folds minimal to
-	// low without thinking; for Gemini targets restore disabled thinking so the
-	// variant picker chooses -low instead of defaulting to -high. Never inject
-	// disabled thinking for Claude targets.
+	// The Anthropic bridge omits none and folds minimal to low. Restore the
+	// client's intent for Gemini variant selection and level-based requests.
+	intent := parseClaudeThinkingIntent(request.claudeBody)
 	thinkingForLevel := claudeRequest.Thinking
 	if isAntigravityGeminiModel(request.originalModel) && isAntigravityMinimalEffort(request.clientReasoningEffort) {
+		intent.tier = "minimal"
 		thinkingForLevel = &antigravity.ThinkingConfig{Type: "disabled"}
 	}
 	mappedModel := s.getMappedModelForThinkingLevel(
 		account,
 		request.originalModel,
-		geminiThinkingLevelFromClaudeThinking(thinkingForLevel),
+		geminiCompatVariantLevel(request.originalModel, intent, thinkingForLevel),
 	)
 	if mappedModel == "" {
 		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalFeatureGate)
@@ -283,12 +284,17 @@ func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
 		_ = s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
-	geminiBody, err := s.buildAntigravityCompatGeminiBody(ctx, request.claudeBody, &claudeRequest, projectID, mappedModel)
+	level, _ := gemini4CompatThinkingLevel(mappedModel, intent.level())
+	geminiBody, err := s.buildAntigravityCompatGeminiBody(ctx, request.claudeBody, &claudeRequest, projectID, mappedModel, level)
 	if err != nil {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", "Invalid request")
 	}
 
-	request.reasoningEffort = ApplyThinkingEnabledFallback(request.reasoningEffort, request.originalBody, mappedModel)
+	if level != "" {
+		request.reasoningEffort = geminiCompatReasoningEffort(mappedModel, gjson.GetBytes(geminiBody, "request.generationConfig.thinkingConfig"))
+	} else {
+		request.reasoningEffort = ApplyThinkingEnabledFallback(request.reasoningEffort, request.originalBody, mappedModel)
+	}
 	return &antigravityCompatUpstreamCall{
 		request:      request,
 		billingModel: mappedModel,
@@ -305,6 +311,7 @@ func (s *AntigravityGatewayService) buildAntigravityCompatGeminiBody(
 	claudeRequest *antigravity.ClaudeRequest,
 	projectID string,
 	mappedModel string,
+	level string,
 ) ([]byte, error) {
 	if strings.HasPrefix(strings.ToLower(mappedModel), "gemini-") {
 		body, err := convertClaudeMessagesToGeminiGenerateContent(claudeBody)
@@ -316,6 +323,9 @@ func (s *AntigravityGatewayService) buildAntigravityCompatGeminiBody(
 			return nil, err
 		}
 		body = ensureGeminiFunctionCallThoughtSignatures(body)
+		if level != "" && geminiModelThinkingTier(mappedModel) == "" {
+			body = setGeminiThinkingField(body, "thinkingLevel", level)
+		}
 		body, err = injectIdentityPatchToGeminiRequest(body)
 		if err != nil {
 			return nil, err

@@ -240,6 +240,54 @@ func TestAntigravityCompatRejectsUnsupportedAccountType(t *testing.T) {
 	}
 }
 
+func TestAntigravityGemini4ThinkingLevel(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		path, body string
+	}{
+		{"/v1/responses", `{"model":"gemini-4-neon","reasoning":{"effort":"xhigh"},"input":"hi"}`},
+		{"/v1/chat/completions", `{"model":"gemini-4-neon","reasoning_effort":"xhigh","messages":[{"role":"user","content":"hi"}]}`},
+		{"/v1/messages", `{"model":"gemini-4-neon","thinking":{"type":"enabled","budget_tokens":4096},"output_config":{"effort":"xhigh"},"max_tokens":8192,"messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		for _, mapping := range []struct {
+			models               map[string]any
+			model, level, effort string
+		}{
+			{map[string]any{"gemini-4-neon": "gemini-4-neon"}, "gemini-4-neon", "xhigh", "xhigh"},
+			{map[string]any{"gemini-4-neon": "gemini-4-carbon"}, "gemini-4-carbon", "high", "high"},
+			{map[string]any{"gemini-4-neon-xhigh": "gemini-4-neon-xhigh", "gemini-4-neon-high": "gemini-4-neon-high"}, "gemini-4-neon-xhigh", "", "xhigh"},
+			{map[string]any{"gemini-4-neon": "gemini-4-neon-high", "gemini-4-neon-xhigh": "gemini-4-neon-xhigh"}, "gemini-4-neon-high", "", "high"},
+		} {
+			t.Run(tc.path+"/"+mapping.model, func(t *testing.T) {
+				upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{antigravityCompatSuccessResponse()}}
+				svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize}, upstream)
+				account := newAntigravityCompatAccount(AccountTypeOAuth)
+				account.Credentials["model_mapping"] = mapping.models
+				body := []byte(tc.body)
+				c, _ := newAntigravityCompatContext(http.MethodPost, tc.path, body)
+				var result *ForwardResult
+				var err error
+				switch tc.path {
+				case "/v1/responses":
+					result, err = svc.ForwardAsResponses(t.Context(), c, account, body, nil)
+				case "/v1/chat/completions":
+					result, err = svc.ForwardAsChatCompletions(t.Context(), c, account, body, nil)
+				case "/v1/messages":
+					result, err = svc.Forward(t.Context(), c, account, body, false)
+				}
+				require.NoError(t, err)
+				require.Len(t, upstream.requestBodies, 1)
+				payload := gjson.ParseBytes(upstream.requestBodies[0])
+				require.Equal(t, mapping.model, payload.Get("model").String())
+				thinking := payload.Get("request.generationConfig.thinkingConfig")
+				require.Equal(t, mapping.level, thinking.Get("thinkingLevel").String())
+				require.False(t, thinking.Get("thinkingBudget").Exists())
+				require.Equal(t, &mapping.effort, result.ReasoningEffort)
+			})
+		}
+	}
+}
+
 func TestBuildAntigravityCompatGeminiBody_ConfiguresMixedToolInvocations(t *testing.T) {
 	svc := &AntigravityGatewayService{}
 	tests := []struct {
@@ -271,7 +319,7 @@ func TestBuildAntigravityCompatGeminiBody_ConfiguresMixedToolInvocations(t *test
 		t.Run(tt.name, func(t *testing.T) {
 			claudeBody := []byte(`{"messages":[{"role":"user","content":"hello"}],"tools":` + tt.tools + `}`)
 			claudeBody = bytes.ReplaceAll(claudeBody, []byte{92}, nil)
-			body, err := svc.buildAntigravityCompatGeminiBody(context.Background(), claudeBody, nil, "project-1", "gemini-2.5-flash")
+			body, err := svc.buildAntigravityCompatGeminiBody(context.Background(), claudeBody, nil, "project-1", "gemini-2.5-flash", "")
 			require.NoError(t, err)
 
 			var wrapped map[string]any

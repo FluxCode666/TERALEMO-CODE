@@ -1513,29 +1513,23 @@ func upstreamMetadataFromCapabilityEntry(modelID string, entry upstreamModelCapa
 	if reasoning == nil {
 		reasoning = entry.SupportsThinking
 	}
-	if len(levels) == 0 && entry.SupportsThinking != nil && *entry.SupportsThinking {
-		level := "high"
-		fixedLevel := normalizeReasoningLevel(modelID[strings.LastIndex(modelID, "-")+1:])
-		if fixedLevel != "" && fixedLevel != "none" {
-			level = fixedLevel
-		} else if entry.ThinkingBudget != nil {
-			switch budget := *entry.ThinkingBudget; {
-			case budget < 0:
-			case budget <= geminiThinkingBudgetLowMax:
-				level = "low"
-			case budget <= geminiThinkingBudgetMediumMax:
-				level = "medium"
+	if len(levels) == 0 && reasoning != nil && *reasoning {
+		var defaultLevel string
+		levels, defaultLevel = gemini4ThinkingLevels(modelID)
+		if len(levels) == 0 && entry.SupportsThinking != nil && *entry.SupportsThinking {
+			fixed := normalizeReasoningLevel(modelID[strings.LastIndex(modelID, "-")+1:])
+			if fixed != "" && fixed != "none" {
+				levels, defaultLevel = []string{fixed}, fixed
+			} else {
+				levels, defaultLevel = []string{"low", "medium", "high"}, "high"
 			}
 		}
-		if fixedLevel == "" || fixedLevel == "none" {
-			// Bare and tiered AGY models accept configurable budgets. The fetched
-			// thinkingBudget is their default, not the only supported budget.
-			levels = []string{"low", "medium", "high"}
-			if entry.DefaultReasoningLevel == "" {
-				entry.DefaultReasoningLevel = level
-			}
-		} else {
-			levels = []string{level}
+		// For configurable models the advertised budget only sets the default.
+		if len(levels) > 1 && entry.ThinkingBudget != nil && *entry.ThinkingBudget >= 0 {
+			defaultLevel = geminiLevelForBudget(int(*entry.ThinkingBudget))
+		}
+		if entry.DefaultReasoningLevel == "" {
+			entry.DefaultReasoningLevel = defaultLevel
 		}
 	}
 	if reasoning == nil && len(levels) > 0 {

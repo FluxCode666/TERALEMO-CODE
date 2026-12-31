@@ -215,7 +215,7 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 		c.Header("x-request-id", requestID)
 	}
 
-	reasoningEffort := extractGeminiReasoningEffortFromBody(geminiReq)
+	reasoningEffort := geminiCompatReasoningEffort(mappedModel, geminiNativeThinkingConfig(geminiReq))
 
 	if resp.StatusCode >= 400 {
 		respBody := s.readUpstreamErrorBody(resp)

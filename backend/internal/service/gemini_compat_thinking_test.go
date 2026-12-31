@@ -45,8 +45,14 @@ func TestApplyGeminiCompatThinkingConfig(t *testing.T) {
 		{name: "unknown effort ignored", model: "gemini-3.7-flash", claudeBody: `{"output_config":{"effort":"turbo"}}`, wantNoConfig: true},
 		{name: "level with thoughts", model: "gemini-3.8-flash", claudeBody: `{"output_config":{"effort":"high"}}`, includeThoughts: true, wantLevel: "high", wantThoughts: true},
 		{name: "gemini 4 uses level", model: "gemini-4-argon", claudeBody: `{"output_config":{"effort":"low"}}`, wantLevel: "low"},
-		{name: "medium outside verified models becomes high", model: "gemini-4-argon", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "high"},
-		{name: "medium budget outside verified models becomes high", model: "gemini-4-argon", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":4096}}`, wantLevel: "high"},
+		{name: "argon supports medium budget", model: "gemini-4-argon", claudeBody: `{"thinking":{"type":"enabled","budget_tokens":4096}}`, wantLevel: "medium"},
+		{name: "neon version and prefix", model: "models/gemini-4-neon-001", claudeBody: `{"output_config":{"effort":"XHIGH"}}`, wantLevel: "xhigh"},
+		{name: "neon disabled wins", model: "gemini-4-neon", claudeBody: `{"thinking":{"type":"disabled"},"output_config":{"effort":"xhigh"}}`, wantLevel: "low"},
+		{name: "neon no explicit effort", model: "gemini-4-neon", claudeBody: `{}`, wantNoConfig: true},
+		{name: "helium disabled", model: "gemini-helium", claudeBody: `{"thinking":{"type":"disabled"}}`, wantLevel: "minimal"},
+		{name: "unknown model name is not neon", model: "gemini-4-neonlike", claudeBody: `{"output_config":{"effort":"xhigh"}}`, wantLevel: "high"},
+		{name: "live uses its own API", model: "gemini-4-live", claudeBody: `{"output_config":{"effort":"xhigh"}}`, wantNoConfig: true},
+		{name: "xhigh suffix selects fixed level", model: "gemini-4-neon-xhigh", claudeBody: `{"output_config":{"effort":"low"}}`, wantNoConfig: true},
 		{name: "medium on unverified pro becomes high", model: "gemini-3.5-pro", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "high"},
 		{name: "medium on flash lite", model: "gemini-3.1-flash-lite", claudeBody: `{"output_config":{"effort":"medium"}}`, wantLevel: "medium"},
 		{name: "tier suffix model keeps name tier", model: "gemini-4-argon-high", claudeBody: `{"output_config":{"effort":"low"}}`, includeThoughts: true, wantThoughts: true},
@@ -96,6 +102,45 @@ func geminiCompatThinkingTestAccount() *Account {
 		Type:        AccountTypeAPIKey,
 		Credentials: map[string]any{"api_key": "gemini-api-key"},
 		Concurrency: 1,
+	}
+}
+
+func TestGemini4ChatThinkingLevels(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		model, minimum, maximum string
+	}{
+		{"gemini-4-neon", "low", "xhigh"},
+		{"gemini-4-hydrogen", "low", "xhigh"},
+		{"gemini-helium", "minimal", "xhigh"},
+		{"gemini-4-carbon", "low", "high"},
+		{"gemini-4-argon", "low", "high"},
+		{"gemini-4-argon-cyber-permissive", "low", "high"},
+	} {
+		for effort, want := range map[string]string{
+			"minimal": tc.minimum, "low": "low", "medium": "medium", "high": "high", "xhigh": tc.maximum,
+		} {
+			t.Run(tc.model+"/"+effort, func(t *testing.T) {
+				upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`)),
+				}}}
+				svc := &GeminiMessagesCompatService{httpUpstream: upstream, cfg: &config.Config{}}
+				account := geminiCompatThinkingTestAccount()
+				account.Credentials["model_mapping"] = map[string]any{"client-alias": tc.model}
+				body := []byte(`{"model":"client-alias","reasoning_effort":"` + effort + `","messages":[{"role":"user","content":"hi"}]}`)
+				c, recorder := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
+				result, err := svc.ForwardAsChatCompletions(t.Context(), c, account, body)
+				require.NoError(t, err)
+				require.Equal(t, http.StatusOK, recorder.Code)
+				require.Len(t, upstream.requestBodies, 1)
+				cfg := gjson.GetBytes(upstream.requestBodies[0], "generationConfig.thinkingConfig")
+				require.Equal(t, want, cfg.Get("thinkingLevel").String())
+				require.False(t, cfg.Get("thinkingBudget").Exists())
+				require.Equal(t, want, optionalStringValue(result.ReasoningEffort))
+			})
+		}
 	}
 }
 
@@ -195,8 +240,11 @@ func TestGeminiMessagesForward_IncludeThoughtsFollowsClientThinking(t *testing.T
 		body         string
 		wantThoughts bool
 		wantLevel    string
+		fixedLevel   string
 	}{
+		{name: "fixed neon model overrides requested effort", body: `{"model":"gemini-4-neon-high","max_tokens":1024,"output_config":{"effort":"xhigh"},"messages":[{"role":"user","content":"hi"}]}`, fixedLevel: "high"},
 		{name: "stream with adaptive thinking", body: `{"model":"gemini-3.7-flash","stream":true,"max_tokens":1024,"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"},"messages":[{"role":"user","content":"hi"}]}`, wantThoughts: true, wantLevel: "medium"},
+		{name: "neon streams at xhigh", body: `{"model":"gemini-4-neon","stream":true,"max_tokens":1024,"thinking":{"type":"adaptive"},"output_config":{"effort":"xhigh"},"messages":[{"role":"user","content":"hi"}]}`, wantThoughts: true, wantLevel: "xhigh"},
 		{name: "stream without thinking", body: `{"model":"gemini-3.7-flash","stream":true,"max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`},
 		{name: "non stream with thinking", body: `{"model":"gemini-3.7-flash","max_tokens":1024,"thinking":{"type":"enabled","budget_tokens":31999},"messages":[{"role":"user","content":"hi"}]}`, wantLevel: "high"},
 	}
@@ -224,7 +272,11 @@ func TestGeminiMessagesForward_IncludeThoughtsFollowsClientThinking(t *testing.T
 			cfg := gjson.GetBytes(upstream.requestBodies[0], "generationConfig.thinkingConfig")
 			require.Equal(t, tt.wantThoughts, cfg.Get("includeThoughts").Bool(), cfg.Raw)
 			require.Equal(t, tt.wantLevel, cfg.Get("thinkingLevel").String(), cfg.Raw)
-			require.Equal(t, tt.wantLevel, optionalStringValue(result.ReasoningEffort))
+			wantEffort := tt.wantLevel
+			if tt.fixedLevel != "" {
+				wantEffort = tt.fixedLevel
+			}
+			require.Equal(t, wantEffort, optionalStringValue(result.ReasoningEffort))
 		})
 	}
 }

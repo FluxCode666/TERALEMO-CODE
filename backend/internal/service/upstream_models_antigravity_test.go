@@ -199,6 +199,10 @@ func TestSyncUpstreamModelCatalogAntigravityBudgetReasoningLevels(t *testing.T) 
 		{model: "gemini-3.8-flash-low", budget: -1, defaultLevel: "low", levels: []string{"low"}},
 		{model: "gemini-3.8-flash-medium", budget: 1000, defaultLevel: "medium", levels: []string{"medium"}},
 		{model: "gemini-3.8-flash-high", budget: 4000, defaultLevel: "high", levels: []string{"high"}},
+		{model: "gemini-4-neon", budget: -1, defaultLevel: "high", levels: []string{"low", "medium", "high", "xhigh"}},
+		{model: "gemini-4-hydrogen", budget: 4000, defaultLevel: "medium", levels: []string{"low", "medium", "high", "xhigh"}},
+		{model: "gemini-4-carbon", budget: -1, defaultLevel: "medium", levels: []string{"low", "medium", "high"}},
+		{model: "gemini-4-neon-xhigh", budget: 4000, defaultLevel: "xhigh", levels: []string{"xhigh"}},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

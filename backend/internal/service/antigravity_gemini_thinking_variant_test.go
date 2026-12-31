@@ -37,6 +37,8 @@ func TestGeminiThinkingLevelFromBody(t *testing.T) {
 		{"budget 24576", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":24576}}}`, "high"},
 		{"thinkingLevel wins over budget", `{"generationConfig":{"thinkingConfig":{"thinkingBudget":24576,"thinkingLevel":"low"}}}`, "low"},
 		{"thinkingLevel medium", `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"MEDIUM"}}}`, "medium"},
+		{"XHIGH wins over budget", `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"XHIGH","thinkingBudget":1024}}}`, "xhigh"},
+		{"snake case xhigh", `{"generation_config":{"thinking_config":{"thinking_level":"xhigh"}}}`, "xhigh"},
 		{"invalid json", `{"generationConfig":`, "high"},
 	}
 	for _, tt := range tests {
@@ -47,6 +49,7 @@ func TestGeminiThinkingLevelFromBody(t *testing.T) {
 }
 
 func TestResolveGeminiThinkingVariant(t *testing.T) {
+	xhigh := []byte(`{"generationConfig":{"thinkingConfig":{"thinkingLevel":"XHIGH"}}}`)
 	// 与生产 Antigravity 账号从上游同步来的目录一致：只有带后缀的变体，没有裸名。
 	catalog := map[string]string{
 		"gemini-3.8-flash-low":    "gemini-3.8-flash-low",
@@ -69,6 +72,17 @@ func TestResolveGeminiThinkingVariant(t *testing.T) {
 		want      string
 		wantMatch bool
 	}{
+		{"Neon exact variant", map[string]string{
+			"gemini-4-neon-high":  "gemini-4-neon-high",
+			"gemini-4-neon-xhigh": "gemini-4-neon-xhigh",
+		}, "gemini-4-neon", xhigh, "gemini-4-neon-xhigh", true},
+		{"Neon only high available", map[string]string{
+			"gemini-4-neon-high": "gemini-4-neon-high",
+		}, "gemini-4-neon", xhigh, "gemini-4-neon-high", true},
+		{"Neon explicit alias wins", map[string]string{
+			"gemini-4-neon":       "gemini-4-neon-high",
+			"gemini-4-neon-xhigh": "gemini-4-neon-xhigh",
+		}, "gemini-4-neon", xhigh, "", false},
 		{"agy high (-1) -> -high", catalog, "gemini-3.8-flash", budget("-1"), "gemini-3.8-flash-high", true},
 		{"agy medium (4000) -> -medium", catalog, "gemini-3.8-flash", budget("4000"), "gemini-3.8-flash-medium", true},
 		{"agy low (1000) -> -low", catalog, "gemini-3.8-flash", budget("1000"), "gemini-3.8-flash-low", true},

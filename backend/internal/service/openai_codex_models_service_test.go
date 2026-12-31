@@ -448,6 +448,22 @@ func TestBuildCodexModelsManifestUsesGPT6AstraInstructions(t *testing.T) {
 	))
 }
 
+func TestGemini4ConfiguredCodexLevels(t *testing.T) {
+	for _, tc := range []struct {
+		model, defaultLevel string
+		levels              []string
+	}{
+		{"google/gemini-4-neon", "high", []string{"low", "medium", "high", "xhigh"}},
+		{"gemini-4-carbon", "medium", []string{"low", "medium", "high"}},
+		{"gemini-helium", "high", []string{"minimal", "low", "medium", "high", "xhigh"}},
+		{"gemini-4-hydrogen-xhigh", "xhigh", []string{"xhigh"}},
+	} {
+		descriptor := newConfiguredCodexModelDescriptor(tc.model)
+		require.Equal(t, &tc.defaultLevel, descriptor.DefaultReasoningLevel, tc.model)
+		require.Equal(t, tc.levels, effortsFromConfiguredCodexLevels(descriptor.SupportedReasoningLevels), tc.model)
+	}
+}
+
 func effortsFromConfiguredCodexLevels(levels []configuredCodexReasoningLevel) []string {
 	efforts := make([]string, 0, len(levels))
 	for _, level := range levels {
