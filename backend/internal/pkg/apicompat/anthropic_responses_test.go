@@ -2178,7 +2178,7 @@ func TestResponsesToAnthropicRequest_XHighModelsUseAdaptiveThinkingAndStripSampl
 		})
 	}
 
-	t.Run("older and third-party models keep enabled thinking with budget and sampling", func(t *testing.T) {
+	t.Run("older and third-party models keep enabled thinking with budget", func(t *testing.T) {
 		for _, model := range []string{"claude-sonnet-4-6", "deepseek-v4-pro"} {
 			out, err := ResponsesToAnthropicRequest(&ResponsesRequest{
 				Model:       model,
@@ -2193,10 +2193,85 @@ func TestResponsesToAnthropicRequest_XHighModelsUseAdaptiveThinkingAndStripSampl
 			assert.Equal(t, 32768, out.Thinking.BudgetTokens)
 			require.NotNil(t, out.OutputConfig)
 			assert.Equal(t, "max", out.OutputConfig.Effort)
-			require.NotNil(t, out.Temperature)
-			require.NotNil(t, out.TopP)
+			// Only Claude limits sampling while thinking.
+			assert.Equal(t, model == "deepseek-v4-pro", out.Temperature != nil)
+			assert.Equal(t, model == "deepseek-v4-pro", out.TopP != nil)
 		}
 	})
+}
+
+func TestResponsesToAnthropicRequest_ManualThinkingClaudeLimits(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	tool := []ResponsesTool{{Type: "function", Name: "lookup", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)}}
+	for _, tc := range []struct {
+		name, model, effort, choice string
+		temperature, topP           *float64
+		wantEffort                  string
+		wantBudget                  int
+		wantTemperature, wantTopP   *float64
+	}{
+		{name: "forced tool wins over thinking", model: "claude-opus-4-6", effort: "medium", choice: `"required"`, temperature: f(0.3), wantEffort: "medium", wantTemperature: f(0.3)},
+		{name: "named tool wins over thinking", model: "claude-sonnet-4-6", effort: "high", choice: `{"type":"function","name":"lookup"}`, wantEffort: "high"},
+		{name: "auto keeps thinking", model: "claude-opus-4-6", effort: "medium", choice: `"auto"`, wantEffort: "medium", wantBudget: 4096},
+		{name: "thinking drops sampling out of range", model: "claude-opus-4-6", effort: "high", temperature: f(0.3), topP: f(0.5), wantEffort: "high", wantBudget: 10240},
+		{name: "thinking keeps allowed top_p", model: "claude-opus-4-6", effort: "high", topP: f(0.97), wantEffort: "high", wantBudget: 10240, wantTopP: f(0.97)},
+		{name: "temperature and top_p are exclusive", model: "claude-opus-4-6", temperature: f(0.3), topP: f(0.5), wantTemperature: f(0.3)},
+		{name: "opus 4.5 has no max", model: "claude-opus-4-5-20251101", effort: "xhigh", wantEffort: "high", wantBudget: 10240},
+		{name: "sonnet 4.5 has no effort", model: "claude-sonnet-4-5-20250929", effort: "high", wantBudget: 10240},
+		{name: "low effort without effort support does not think", model: "claude-haiku-4-5", effort: "low", temperature: f(0.3), wantTemperature: f(0.3)},
+		{name: "other vendors are untouched", model: "kimi-k3", effort: "xhigh", choice: `"required"`, temperature: f(0.3), topP: f(0.5), wantEffort: "max", wantBudget: 32768, wantTemperature: f(0.3), wantTopP: f(0.5)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &ResponsesRequest{Model: tc.model, Input: json.RawMessage(`"hello"`), Tools: tool, Temperature: tc.temperature, TopP: tc.topP}
+			if tc.effort != "" {
+				req.Reasoning = &ResponsesReasoning{Effort: tc.effort}
+			}
+			if tc.choice != "" {
+				req.ToolChoice = json.RawMessage(tc.choice)
+			}
+			out, err := ResponsesToAnthropicRequest(req)
+			require.NoError(t, err)
+			effort, budget := "", 0
+			if out.OutputConfig != nil {
+				effort = out.OutputConfig.Effort
+			}
+			if out.Thinking != nil {
+				budget = out.Thinking.BudgetTokens
+				assert.Greater(t, out.MaxTokens, budget)
+			}
+			assert.Equal(t, tc.wantEffort, effort)
+			assert.Equal(t, tc.wantBudget, budget)
+			assert.Equal(t, tc.wantTemperature, out.Temperature)
+			assert.Equal(t, tc.wantTopP, out.TopP)
+		})
+	}
+}
+
+func TestResponsesUsage_IndependentReasoningTokensAreOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, usage string
+		want        int
+	}{
+		{"xAI reports reasoning separately", `{"input_tokens":100,"output_tokens":5,"total_tokens":108,"output_tokens_details":{"reasoning_tokens":3}}`, 8},
+		{"xAI Chat field names", `{"prompt_tokens":32,"completion_tokens":9,"total_tokens":135,"completion_tokens_details":{"reasoning_tokens":94}}`, 103},
+		{"OpenAI already includes reasoning", `{"input_tokens":100,"output_tokens":8,"total_tokens":108,"output_tokens_details":{"reasoning_tokens":3}}`, 8},
+		{"missing total is not guessed", `{"input_tokens":100,"output_tokens":5,"output_tokens_details":{"reasoning_tokens":3}}`, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var usage ResponsesUsage
+			require.NoError(t, json.Unmarshal([]byte(tc.usage), &usage))
+			assert.Equal(t, tc.want, usage.OutputTokens)
+			chat := chatUsageFromResponsesUsage(&usage)
+			assert.Equal(t, tc.want, chat.CompletionTokens)
+			assert.Equal(t, usage.TotalTokens, chat.TotalTokens)
+
+			encoded, err := json.Marshal(usage)
+			require.NoError(t, err)
+			var again ResponsesUsage
+			require.NoError(t, json.Unmarshal(encoded, &again))
+			assert.Equal(t, tc.want, again.OutputTokens, "a second pass must not add reasoning again")
+		})
+	}
 }
 
 func TestResponsesToAnthropic_RefusalAndContentFilter(t *testing.T) {

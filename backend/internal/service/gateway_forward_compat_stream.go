@@ -212,6 +212,14 @@ func (st *anthropicCompatStream) failure() *anthropicCompatStreamFailure {
 	}
 }
 
+func anthropicSSEErrorFailure(payload string) *anthropicCompatStreamFailure {
+	return &anthropicCompatStreamFailure{
+		err:     &sseStreamErrorEventError{RawData: payload},
+		errType: firstNonEmpty(gjson.Get(payload, "error.type").String(), "upstream_error"),
+		message: firstNonEmpty(sanitizeUpstreamErrorMessage(gjson.Get(payload, "error.message").String()), "upstream stream error"),
+	}
+}
+
 // finishAnthropicCompatStreamFailure 按失败原因收尾，返回交给调用方的结果与错误。
 // 上游流内 error 事件与 /v1/messages 一致：不计费，返回 sseStreamErrorEventError
 // 由调用方转为 UpstreamFailoverError；尚未向客户端写出内容时不写终止错误，由

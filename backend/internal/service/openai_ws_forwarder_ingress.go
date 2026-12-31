@@ -767,7 +767,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			bridgeReplayInput, bridgeAccountFailoverInput = openAIWSBridgeNextHistory(
 				account.Platform, turnReplayInput, turnAccountFailoverInput, result,
 			)
-			bridgeReplayInputExists = turnReplayInputExists || result.wsReplayInputExists
+			bridgeReplayInputExists = turnReplayInputExists || len(bridgeReplayInput) > 0
 			bridgeAccountFailoverInputExists = turnAccountFailoverInputExists || len(result.wsAccountFailoverReplayInput) > 0
 			if bridgeTurnState := strings.TrimSpace(result.ResponseHeaders.Get(openAIWSTurnStateHeader)); bridgeTurnState != "" {
 				// Follow-up turns on this bridge retain their own upstream state;

@@ -139,10 +139,65 @@ func (s *OpenAIGatewayService) forwardChatCompletionsViaNativeAnthropic(
 	reasoningEffort := NormalizeClaudeOutputEffort(gjson.GetBytes(forwardedBody, "output_config.effort").String())
 	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, forwardedBody, upstreamModel)
 
+	writerSizeBefore := c.Writer.Size()
+	handle := s.handleCCBufferedFromNativeAnthropic
 	if clientStream {
-		return s.handleCCStreamingFromNativeAnthropic(resp, c, originalModel, billingModel, upstreamModel, reasoningEffort, startTime)
+		handle = s.handleCCStreamingFromNativeAnthropic
 	}
-	return s.handleCCBufferedFromNativeAnthropic(resp, c, originalModel, billingModel, upstreamModel, reasoningEffort, startTime)
+	result, err := handle(resp, c, originalModel, billingModel, upstreamModel, reasoningEffort, startTime)
+	return s.finishNativeAnthropicForward(ctx, c, account, resp, upstreamModel, c.Writer.Size() != writerSizeBefore, writeChatCompletionsError, result, err)
+}
+
+// finishNativeAnthropicForward turns an event:error inside an HTTP 200 body into
+// the failure it stands for. Nothing is billed. The request can still move to
+// another account while the client has received nothing.
+func (s *OpenAIGatewayService) finishNativeAnthropicForward(
+	ctx context.Context,
+	c *gin.Context,
+	account *Account,
+	resp *http.Response,
+	upstreamModel string,
+	outputStarted bool,
+	writeError func(*gin.Context, int, string, string),
+	result *OpenAIForwardResult,
+	err error,
+) (*OpenAIForwardResult, error) {
+	var sseErr *sseStreamErrorEventError
+	if !errors.As(err, &sseErr) {
+		return result, err
+	}
+	failure := anthropicSSEErrorFailure(sseErr.RawData)
+	status := http.StatusBadGateway
+	switch failure.errType {
+	case "overloaded_error":
+		status = 529
+	case "rate_limit_error":
+		status = http.StatusTooManyRequests
+	case "invalid_request_error":
+		status = http.StatusBadRequest
+	}
+	if !outputStarted {
+		failed := &http.Response{StatusCode: status, Header: resp.Header.Clone(), Body: http.NoBody}
+		if foErr := s.failoverOpenAIUpstreamHTTPError(ctx, c, account, failed, []byte(sseErr.RawData), failure.message, upstreamModel); foErr != nil {
+			return nil, foErr
+		}
+	}
+	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		ProxyID:            opsUpstreamProxyID(account),
+		ProxyName:          opsUpstreamProxyName(account),
+		Platform:           account.Platform,
+		AccountID:          account.ID,
+		AccountName:        account.Name,
+		UpstreamStatusCode: status,
+		UpstreamRequestID:  resp.Header.Get("x-request-id"),
+		Kind:               "stream_error",
+		Message:            failure.message,
+	})
+	if !outputStarted {
+		c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+		writeError(c, mapUpstreamStatusCode(status), failure.errType, failure.message)
+	}
+	return nil, fmt.Errorf("upstream stream error: %s", failure.message)
 }
 
 // handleCCBufferedFromNativeAnthropic reads Anthropic SSE events, assembles the
@@ -222,6 +277,10 @@ func (s *OpenAIGatewayService) handleCCBufferedFromNativeAnthropic(
 		var event apicompat.AnthropicStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
 			continue
+		}
+		if event.Type == "error" {
+			_ = resp.Body.Close()
+			return nil, &sseStreamErrorEventError{RawData: payload}
 		}
 
 		if event.Type == "message_start" && event.Message != nil {
@@ -318,6 +377,7 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 	c.Writer.Header().Set("Connection", "keep-alive")
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 	c.Writer.WriteHeader(http.StatusOK)
+	writerSizeBeforeStream := c.Writer.Size()
 
 	anthState := apicompat.NewAnthropicEventToResponsesState()
 	anthState.Model = originalModel
@@ -466,6 +526,17 @@ func (s *OpenAIGatewayService) handleCCStreamingFromNativeAnthropic(
 		var event apicompat.AnthropicStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
 			continue
+		}
+		if event.Type == "error" {
+			_ = resp.Body.Close()
+			if clientDisconnected {
+				return resultWithUsage(), nil
+			}
+			failure := anthropicSSEErrorFailure(payload)
+			if c.Writer.Size() != writerSizeBeforeStream {
+				writeAnthropicCompatCCStreamFailure(c, failure)
+			}
+			return nil, failure.err
 		}
 
 		// Forward received usage regardless of the client stream_options.

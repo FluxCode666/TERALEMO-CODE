@@ -7,6 +7,8 @@ package apicompat
 import (
 	"bytes"
 	"encoding/json"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 )
 
 // ---------------------------------------------------------------------------
@@ -637,6 +639,11 @@ func (u *ResponsesUsage) UnmarshalJSON(data []byte) error {
 	}
 	if canonicalCacheCreationTokens != nil {
 		u.CacheCreationInputTokens = max(*canonicalCacheCreationTokens, 0)
+	}
+	if u.OutputTokensDetails != nil {
+		u.OutputTokens = int(xai.IncludeIndependentReasoningTokens(
+			int64(u.InputTokens), int64(u.OutputTokens), int64(u.TotalTokens), int64(u.OutputTokensDetails.ReasoningTokens),
+		))
 	}
 	if u.TotalTokens == 0 && (u.InputTokens != 0 || u.OutputTokens != 0) {
 		u.TotalTokens = u.InputTokens + u.OutputTokens

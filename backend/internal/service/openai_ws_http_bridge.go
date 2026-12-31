@@ -384,7 +384,23 @@ func openAIWSBridgeNextHistory(platform string, input, failover []json.RawMessag
 			failover = failover[: m-1 : m-1]
 		}
 	}
-	return combineOpenAIWSReplayItems(input, result.wsReplayInput), combineOpenAIWSReplayItems(failover, output)
+	// The HTTP request has no previous_response_id, so the model only sees its
+	// earlier replies if they are replayed here.
+	return combineOpenAIWSReplayItems(input, replayableOpenAIWSBridgeOutput(output)), combineOpenAIWSReplayItems(failover, output)
+}
+
+// Reasoning without encrypted_content can only be resolved by ID, which fails
+// for responses the upstream did not store.
+func replayableOpenAIWSBridgeOutput(output []json.RawMessage) []json.RawMessage {
+	replay := make([]json.RawMessage, 0, len(output))
+	for _, raw := range output {
+		item := gjson.Parse(openAIWSPayloadStringView(raw))
+		if item.Get("type").Str == "reasoning" && item.Get("encrypted_content").Str == "" {
+			continue
+		}
+		replay = append(replay, raw)
+	}
+	return replay
 }
 
 func buildOpenAIWSHTTPBridgeErrorEvent(statusCode int, message string) []byte {

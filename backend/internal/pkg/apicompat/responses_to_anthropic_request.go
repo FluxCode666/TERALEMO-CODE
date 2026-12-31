@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
@@ -173,9 +174,53 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 			}
 		}
 	}
+	applyManualThinkingClaudeLimits(out)
 	ensureMaxTokensAboveThinkingBudget(out)
 
 	return out, nil
+}
+
+// applyManualThinkingClaudeLimits drops combinations that Claude 4.6 and earlier
+// reject with a 400. Other vendors behind the Anthropic protocol have their own
+// rules and are left alone.
+func applyManualThinkingClaudeLimits(out *AnthropicRequest) {
+	if !strings.Contains(strings.ToLower(out.Model), "claude") {
+		return
+	}
+	if out.OutputConfig != nil {
+		levels := claude.EffortLevelsForModel(out.Model)
+		switch {
+		case len(levels) == 0:
+			// Sonnet 4.5, Haiku 4.5 and older take a thinking budget but no effort.
+			out.OutputConfig = nil
+		case !slices.Contains(levels, out.OutputConfig.Effort):
+			out.OutputConfig.Effort = levels[len(levels)-1]
+			if out.Thinking != nil {
+				out.Thinking.BudgetTokens = defaultThinkingBudget(out.OutputConfig.Effort)
+			}
+		}
+	}
+	if out.Thinking != nil {
+		var choice struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(out.ToolChoice, &choice)
+		if choice.Type == "any" || choice.Type == "tool" {
+			// The caller requires a tool call; thinking only allows auto and none.
+			out.Thinking = nil
+		}
+	}
+	if out.Thinking != nil {
+		if out.Temperature != nil && *out.Temperature != 1 {
+			out.Temperature = nil
+		}
+		if out.TopP != nil && (*out.TopP < 0.95 || *out.TopP > 1) {
+			out.TopP = nil
+		}
+	}
+	if out.Temperature != nil && out.TopP != nil {
+		out.TopP = nil
+	}
 }
 
 func claudeModelSupportsXHighEffort(model string) bool {

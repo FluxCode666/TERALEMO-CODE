@@ -2501,6 +2501,20 @@ func TestOpenAIWSBridgeNextHistoryCompactionContinuation(t *testing.T) {
 	summary := json.RawMessage(`{"type":"compaction_summary","encrypted_content":"opaque"}`)
 	result := &OpenAIForwardResult{wsAccountFailoverReplayInput: []json.RawMessage{assistant, summary}}
 	normal, retry = openAIWSBridgeNextHistory(PlatformOpenAI, input[:1], input[:1], result)
-	require.Equal(t, []json.RawMessage{message}, normal)
-	require.Equal(t, []json.RawMessage{message, assistant, summary}, retry)
+	require.Equal(t, []json.RawMessage{message, assistant, summary}, normal)
+	require.Equal(t, normal, retry)
+}
+
+func TestOpenAIWSBridgeNextHistoryKeepsModelReplies(t *testing.T) {
+	user := json.RawMessage(`{"type":"message","role":"user","content":"hi"}`)
+	reply := json.RawMessage(`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}`)
+	sealed := json.RawMessage(`{"type":"reasoning","id":"rs_1","encrypted_content":"opaque"}`)
+	unsealed := json.RawMessage(`{"type":"reasoning","id":"rs_2","summary":[]}`)
+	call := json.RawMessage(`{"type":"function_call","call_id":"c1","name":"f","arguments":"{}"}`)
+	result := &OpenAIForwardResult{wsReplayInput: []json.RawMessage{call}, wsReplayInputExists: true, wsAccountFailoverReplayInput: []json.RawMessage{sealed, unsealed, reply, call}}
+	for _, platform := range []string{PlatformOpenAI, PlatformGrok} {
+		normal, retry := openAIWSBridgeNextHistory(platform, []json.RawMessage{user}, []json.RawMessage{user}, result)
+		require.Equal(t, []json.RawMessage{user, sealed, reply, call}, normal, platform)
+		require.Equal(t, []json.RawMessage{user, sealed, unsealed, reply, call}, retry, platform)
+	}
 }
