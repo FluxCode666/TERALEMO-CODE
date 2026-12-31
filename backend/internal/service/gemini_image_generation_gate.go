@@ -42,13 +42,17 @@ func isGeminiImageGenerationIntent(geminiBody []byte, models ...string) bool {
 	return slices.ContainsFunc(models, isGeminiImageOutputModel) || geminiRequestAsksForImageOutput(geminiBody)
 }
 
-// isGeminiImageOutputModel 匹配以图片为输出的 Gemini 模型名，与图片接口共用
-// isGeminiCompatibleImageModel 判定。
-func isGeminiImageOutputModel(model string) bool {
-	return isGeminiCompatibleImageModel(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/"))
+func isGeminiBananaImageModel(model string) bool {
+	return strings.HasPrefix(model, "gemini-nano-banana") || model == "nano-banana-pro-preview"
 }
 
-// geminiRequestAsksForImageOutput 判断 generationConfig.responseModalities 是否包含 IMAGE。
+func isGeminiImageOutputModel(model string) bool {
+	model = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/")
+	return isGeminiCompatibleImageModel(model)
+}
+
+// geminiRequestAsksForImageOutput 判断请求体是否要求输出图片：generateContent 的
+// generationConfig.responseModalities，或 Interactions 顶层的 response_modalities / response_format。
 // Gemini REST 同时接受 camelCase 与 snake_case 字段名、字符串与整数枚举；
 // 重复出现的键逐个检查。
 func geminiRequestAsksForImageOutput(body []byte) bool {
@@ -56,9 +60,29 @@ func geminiRequestAsksForImageOutput(body []byte) bool {
 		return false
 	}
 	found := false
-	gjson.ParseBytes(body).ForEach(func(key, config gjson.Result) bool {
-		if key.Str == "generationConfig" || key.Str == "generation_config" {
-			found = geminiGenerationConfigAsksForImage(config)
+	gjson.ParseBytes(body).ForEach(func(key, value gjson.Result) bool {
+		switch key.Str {
+		case "generationConfig", "generation_config":
+			found = geminiGenerationConfigAsksForImage(value)
+		case "responseModalities", "response_modalities":
+			found = geminiModalitiesContainImage(value)
+		case "responseFormat", "response_format":
+			found = geminiResponseFormatAsksForImage(value)
+		}
+		return !found
+	})
+	return found
+}
+
+// geminiResponseFormatAsksForImage 判断 Interactions 的 response_format 是否包含 image 类型；
+// 该字段可以是单个对象，也可以是多模态输出的对象数组。
+func geminiResponseFormatAsksForImage(format gjson.Result) bool {
+	found := false
+	format.ForEach(func(key, value gjson.Result) bool {
+		if format.IsArray() {
+			found = value.IsObject() && geminiResponseFormatAsksForImage(value)
+		} else if key.Str == "type" && value.Type == gjson.String {
+			found = strings.EqualFold(strings.TrimSpace(value.Str), "image")
 		}
 		return !found
 	})

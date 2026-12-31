@@ -418,12 +418,19 @@ func TestApiKeyAuthWithSubscriptionGoogle_QueryKeyAllowedOnV1Beta(t *testing.T) 
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	r.Use(APIKeyAuthWithSubscriptionGoogle(apiKeyService, nil, cfg))
 	r.GET("/v1beta/test", func(c *gin.Context) { c.JSON(200, gin.H{"ok": true}) })
+	r.POST("/upload/v1beta/files", func(c *gin.Context) { c.JSON(200, gin.H{"ok": true}) })
 
 	req := httptest.NewRequest(http.MethodGet, "/v1beta/test?key=valid", nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code)
+
+	uploadReq := httptest.NewRequest(http.MethodPost, "/upload/v1beta/files?key=valid", nil)
+	uploadRec := httptest.NewRecorder()
+	r.ServeHTTP(uploadRec, uploadReq)
+
+	require.Equal(t, http.StatusOK, uploadRec.Code)
 }
 
 func TestApiKeyAuthWithSubscriptionGoogle_InvalidKey(t *testing.T) {

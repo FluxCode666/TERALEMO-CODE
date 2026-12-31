@@ -499,3 +499,15 @@ func TestGroupModelAllowlistDuplicateIdenticalModelsAllowed(t *testing.T) {
 		t.Fatalf("expected handler to run once, got %v", *calls)
 	}
 }
+
+func TestGeminiUploadAllowlistLeavesChunksUnread(t *testing.T) {
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set(string(ContextKeyAPIKey), allowlistAPIKey(true, "gemini-*")) }, GroupModelAllowlist())
+	router.POST("/upload/v1beta/sessions/:token", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	body := &readTrackingBody{Reader: strings.NewReader("file bytes")}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/upload/v1beta/sessions/local", body))
+	if w.Code != http.StatusNoContent || body.read {
+		t.Fatalf("got status %d, chunk read = %t", w.Code, body.read)
+	}
+}

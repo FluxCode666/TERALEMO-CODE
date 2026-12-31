@@ -62,7 +62,7 @@ func (h *GatewayHandler) geminiCachedContentsPreamble(c *gin.Context, component 
 	return apiKey, authSubject, reqLog, true
 }
 
-func readGeminiCachedContentBody(c *gin.Context) ([]byte, bool) {
+func readGeminiJSONBody(c *gin.Context) ([]byte, bool) {
 	body, err := pkghttputil.ReadRequestBodyWithPrealloc(c.Request)
 	if err != nil {
 		if maxErr, ok := extractMaxBytesError(err); ok {
@@ -79,9 +79,9 @@ func readGeminiCachedContentBody(c *gin.Context) ([]byte, bool) {
 	return body, true
 }
 
-func (h *GatewayHandler) checkGeminiCachedContentBilling(c *gin.Context, reqLog *zap.Logger, apiKey *service.APIKey, subscription *service.UserSubscription) bool {
+func (h *GatewayHandler) checkGeminiBilling(c *gin.Context, reqLog *zap.Logger, apiKey *service.APIKey, subscription *service.UserSubscription) bool {
 	if err := h.billingCacheService.CheckBillingEligibility(c.Request.Context(), apiKey.User, apiKey, apiKey.Group, subscription, service.QuotaPlatform(c.Request.Context(), apiKey)); err != nil {
-		reqLog.Info("gemini.cached_content.billing_eligibility_check_failed", zap.Error(err))
+		reqLog.Info("gemini.billing_eligibility_check_failed", zap.Error(err))
 		status, code, message, retryAfter := billingErrorDetailsForContext(c, err)
 		if retryAfter > 0 {
 			c.Header("Retry-After", strconv.Itoa(retryAfter))
@@ -101,7 +101,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 	}
 	svc := h.geminiCachedContentService
 
-	body, ok := readGeminiCachedContentBody(c)
+	body, ok := readGeminiJSONBody(c)
 	if !ok {
 		return
 	}
@@ -143,7 +143,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 		defer userReleaseFunc()
 	}
 
-	if !h.checkGeminiCachedContentBilling(c, reqLog, apiKey, subscription) {
+	if !h.checkGeminiBilling(c, reqLog, apiKey, subscription) {
 		return
 	}
 	inflightRelease, err := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, tokenInflightEstimate(modelName, body))
@@ -193,7 +193,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 			ttlRejectedLimit = max(ttlRejectedLimit, account.GeminiExplicitCacheUpstreamMaxTTL())
 			continue
 		}
-		accountReleaseFunc, ok := h.acquireGeminiCachedContentAccountSlot(c, reqLog, geminiConcurrency, selection)
+		accountReleaseFunc, ok := h.acquireGeminiAccountSlot(c, reqLog, geminiConcurrency, selection)
 		if !ok {
 			return
 		}
@@ -403,7 +403,7 @@ func (h *GatewayHandler) GeminiCachedContentsPatch(c *gin.Context) {
 		return
 	}
 	svc := h.geminiCachedContentService
-	body, ok := readGeminiCachedContentBody(c)
+	body, ok := readGeminiJSONBody(c)
 	if !ok {
 		return
 	}
@@ -444,7 +444,7 @@ func (h *GatewayHandler) GeminiCachedContentsPatch(c *gin.Context) {
 			googlePlatformError(c, http.StatusBadRequest, fmt.Sprintf("Explicit context caching is not available for model %s: storage pricing is not configured", record.Model))
 			return
 		}
-		if !h.checkGeminiCachedContentBilling(c, reqLog, apiKey, subscription) {
+		if !h.checkGeminiBilling(c, reqLog, apiKey, subscription) {
 			return
 		}
 		chargeDone, err := h.reserveGeminiCachedContentCharge(c, apiKey, subscription, h.gatewayService.QuoteUsageCost(c.Request.Context(), usage))
@@ -616,8 +616,8 @@ func (h *GatewayHandler) resolveGeminiCachedContentBinding(c *gin.Context, reqLo
 	return record, rewritten, true
 }
 
-// acquireGeminiCachedContentAccountSlot 获取选中账号的并发槽（含等待计划）；返回 false 表示已写出错误响应。
-func (h *GatewayHandler) acquireGeminiCachedContentAccountSlot(c *gin.Context, reqLog *zap.Logger, helper *ConcurrencyHelper, selection *service.AccountSelectionResult) (func(), bool) {
+// acquireGeminiAccountSlot 获取选中账号的并发槽（含等待计划）；返回 false 表示已写出错误响应。
+func (h *GatewayHandler) acquireGeminiAccountSlot(c *gin.Context, reqLog *zap.Logger, helper *ConcurrencyHelper, selection *service.AccountSelectionResult) (func(), bool) {
 	if selection.Acquired {
 		release := selection.ReleaseFunc
 		if release == nil {
@@ -633,7 +633,7 @@ func (h *GatewayHandler) acquireGeminiCachedContentAccountSlot(c *gin.Context, r
 	}
 	canWait, err := helper.IncrementAccountWaitCount(c.Request.Context(), account.ID, selection.WaitPlan.MaxWaiting)
 	if err != nil {
-		reqLog.Warn("gemini.cached_content.account_wait_counter_increment_failed", zap.Int64("account_id", account.ID), zap.Error(err))
+		reqLog.Warn("gemini.account_wait_counter_increment_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 	} else if !canWait {
 		googleError(c, http.StatusTooManyRequests, "Too many pending requests, please retry later")
 		return nil, false
@@ -644,7 +644,7 @@ func (h *GatewayHandler) acquireGeminiCachedContentAccountSlot(c *gin.Context, r
 		helper.DecrementAccountWaitCount(c.Request.Context(), account.ID)
 	}
 	if acquireErr != nil {
-		reqLog.Warn("gemini.cached_content.account_slot_acquire_failed", zap.Int64("account_id", account.ID), zap.Error(acquireErr))
+		reqLog.Warn("gemini.account_slot_acquire_failed", zap.Int64("account_id", account.ID), zap.Error(acquireErr))
 		googleConcurrencyError(c, acquireErr, "account")
 		return nil, false
 	}

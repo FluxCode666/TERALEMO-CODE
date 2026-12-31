@@ -21,6 +21,9 @@ func TestExtractPromptSnapshotProtocols(t *testing.T) {
 		{"openai_responses", `{"input":[{"role":"user","content":[{"type":"input_text","text":"response text"}]}]}`, "response text", 1},
 		{"anthropic_messages", `{"messages":[{"role":"user","content":[{"type":"text","text":"claude"}]}]}`, "claude", 1},
 		{"gemini", `{"contents":[{"role":"user","parts":[{"text":"gemini"},{"inline_data":{"data":"BASE64"}}]}]}`, "gemini", 1},
+		{"gemini", `{"input":[{"type":"user_input","content":[{"type":"text","text":"follow up"}]}]}`, "follow up", 1},
+		{"gemini", `{"questions":{"q":{"question":"approved?"}}}`, "approved?", 3},
+		{"gemini", `{"voice":{"prompted":{"input":"warm voice"}}}`, "warm voice", 1},
 		{"openai_images", `{"prompt":"draw a cat","image":"BASE64SECRET"}`, "draw a cat", 1},
 		{"responses_websocket", `{"type":"response.create","response":{"input":"turn two"}}`, "turn two", 1},
 	}

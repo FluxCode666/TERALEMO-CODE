@@ -48,6 +48,11 @@ func extractContentModerationInput(protocol string, body []byte, filterReminders
 		collector.collectLastResponsesInput(input, &parts, &images)
 	case ContentModerationProtocolGemini:
 		collector.collectLastGeminiContent(gjson.GetBytes(body, "contents"), &parts, &images)
+		collector.collectContentValue(gjson.GetBytes(body, "input"), &parts, &images)
+		collector.collectContentValue(gjson.GetBytes(body, "voice.prompted.input"), &parts, &images)
+		if questions := gjson.GetBytes(body, "questions"); questions.IsObject() {
+			collector.collectSystemOneText(questions, &parts)
+		}
 	case ContentModerationProtocolOpenAIImages:
 		collector.addModerationText(&parts, gjson.GetBytes(body, "prompt").String())
 		collector.collectContentValue(gjson.GetBytes(body, "images"), &parts, &images)
@@ -197,7 +202,7 @@ func (collector moderationTextCollector) collectAnthropicUserContentValue(value 
 	case value.IsObject():
 		typ := strings.ToLower(strings.TrimSpace(value.Get("type").String()))
 		switch typ {
-		case "", "text", "input_text", "message":
+		case "", "text", "input_text", "message", "user_input":
 			if value.Get("text").Exists() && (!collector.filterReminders || !isAnthropicSystemReminderText(value.Get("text").String())) {
 				collector.addModerationText(parts, value.Get("text").String())
 			}
@@ -366,7 +371,7 @@ func (collector moderationTextCollector) collectContentValue(value gjson.Result,
 		addModerationImage(images, value.Get("data").String())
 		addModerationImage(images, value.Get("base64").String())
 		switch typ {
-		case "", "text", "input_text", "message":
+		case "", "text", "input_text", "message", "user_input":
 			if value.Get("text").Exists() {
 				collector.addModerationText(parts, value.Get("text").String())
 			}

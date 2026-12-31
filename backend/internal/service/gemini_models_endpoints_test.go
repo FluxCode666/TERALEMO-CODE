@@ -142,6 +142,49 @@ func TestForwardListModels_APIKeyForwardsToBaseURL(t *testing.T) {
 	require.Equal(t, "sk-pool", upstream.lastReq.Header.Get("x-goog-api-key"))
 }
 
+func TestForwardListModelsWithQuery_ForwardsPagination(t *testing.T) {
+	account := &Account{ID: 261, Platform: PlatformGemini, Type: AccountTypeAPIKey, Credentials: map[string]any{
+		"api_key":  "sk-pool",
+		"base_url": "https://relay.example.com",
+	}}
+	cases := []struct {
+		name, pageSize, pageToken, wantURL string
+	}{
+		{name: "none", wantURL: "https://relay.example.com/v1beta/models"},
+		{name: "page size", pageSize: "1000", wantURL: "https://relay.example.com/v1beta/models?pageSize=1000"},
+		{name: "page token", pageToken: "next", wantURL: "https://relay.example.com/v1beta/models?pageToken=next"},
+		{name: "both", pageSize: " 5 ", pageToken: "next", wantURL: "https://relay.example.com/v1beta/models?pageSize=5&pageToken=next"},
+		{name: "token is escaped", pageToken: "a+b/c=&key=x#f", wantURL: "https://relay.example.com/v1beta/models?pageToken=a%2Bb%2Fc%3D%26key%3Dx%23f"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := &httpUpstreamRecorder{resp: vertexModelsJSONResponse(http.StatusOK, `{"models":[]}`)}
+			svc := newGeminiModelsEndpointsTestService(nil, upstream)
+
+			res, err := svc.ForwardListModelsWithQuery(context.Background(), account, tc.pageSize, tc.pageToken)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			require.Equal(t, tc.wantURL, upstream.lastReq.URL.String())
+		})
+	}
+}
+
+func TestForwardListModelsWithQuery_InvalidPageSizeRejected(t *testing.T) {
+	for _, pageSize := range []string{"0", "-1", "abc", "1.5", "5&key=x", "99999999999999999999"} {
+		t.Run(pageSize, func(t *testing.T) {
+			upstream := &httpUpstreamRecorder{}
+			svc := newGeminiModelsEndpointsTestService(nil, upstream)
+			account := &Account{ID: 261, Platform: PlatformGemini, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk-pool"}}
+
+			res, err := svc.ForwardListModelsWithQuery(context.Background(), account, pageSize, "")
+			require.NoError(t, err)
+			require.Equal(t, http.StatusBadRequest, res.StatusCode)
+			require.JSONEq(t, `{"error":{"code":400,"message":"pageSize must be a positive integer","status":"INVALID_ARGUMENT"}}`, string(res.Body))
+			require.Empty(t, upstream.requests)
+		})
+	}
+}
+
 func TestForwardGetModel_VertexServiceAccountLooksUpModelList(t *testing.T) {
 	listBody := `{"publisherModels":[{"name":"publishers/google/models/gemini-3.8-flash"}]}`
 

@@ -371,6 +371,15 @@ func extractGeminiRoot(root map[string]any) []promptSegment {
 	result := extractGeminiSystemInstruction(root["systemInstruction"])
 	result = append(result, extractGeminiSystemInstruction(root["system_instruction"])...)
 	result = append(result, extractGemini(root["contents"])...)
+	result = append(result, extractResponses(root["input"])...)
+	if questions, ok := root["questions"].(map[string]any); ok {
+		result = append(result, userPromptSegments(appendJSONStringLeaves(nil, questions))...)
+	}
+	if voice, ok := root["voice"].(map[string]any); ok {
+		if prompted, ok := voice["prompted"].(map[string]any); ok {
+			result = append(result, extractResponses(prompted["input"])...)
+		}
+	}
 	result = append(result, extractGemini(root["content"])...)
 	result = append(result, extractGeminiInstances(root["instances"])...)
 	if requests, ok := root["requests"].([]any); ok {

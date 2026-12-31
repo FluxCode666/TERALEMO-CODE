@@ -227,7 +227,7 @@ func NewAccountService(accountRepo AccountRepository, groupRepo GroupRepository)
 
 // Create 创建账号
 func (s *AccountService) Create(ctx context.Context, req CreateAccountRequest) (*Account, error) {
-	if err := validateAccountOutboundURLs(req.Credentials); err != nil {
+	if err := validateAccountCredentials(req.Credentials); err != nil {
 		return nil, err
 	}
 	if req.Platform == PlatformTypeSafe && req.Type != AccountTypeAPIKey {
@@ -332,7 +332,7 @@ func (s *AccountService) ListByGroup(ctx context.Context, groupID int64) ([]Acco
 // Update 更新账号
 func (s *AccountService) Update(ctx context.Context, id int64, req UpdateAccountRequest) (*Account, error) {
 	if req.Credentials != nil {
-		if err := validateAccountOutboundURLs(*req.Credentials); err != nil {
+		if err := validateAccountCredentials(*req.Credentials); err != nil {
 			return nil, err
 		}
 	}

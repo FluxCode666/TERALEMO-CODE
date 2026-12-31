@@ -34,6 +34,18 @@ const (
 	EndpointSeedanceTasks        = "/api/v3/contents/generations/tasks"
 	EndpointGeminiModels         = "/v1beta/models"
 	EndpointGeminiCachedContents = "/v1beta/cachedContents"
+	EndpointGeminiInteractions   = "/v1beta/interactions"
+	EndpointGeminiDecisions      = "/v1beta/decisions"
+	EndpointGeminiFiles          = "/v1beta/files"
+	EndpointGeminiUploadFiles    = "/upload/v1beta/files"
+	EndpointGeminiGeneratedFiles = "/v1beta/generatedFiles"
+	EndpointGeminiVoices         = "/v1beta/voices"
+	EndpointGeminiAgents         = "/v1beta/agents"
+	EndpointGeminiEnvironments   = "/v1beta/environments"
+	EndpointGeminiUploadEnvFiles = "/upload/v1beta/environments"
+	EndpointGeminiCredentials    = "/v1beta/credentials"
+	EndpointGeminiTriggers       = "/v1beta/triggers"
+	EndpointGeminiWebhooks       = "/v1beta/webhooks"
 	EndpointGeminiVideoCreate    = "/v1beta/models/:model:predictLongRunning"
 	EndpointGeminiVideoOperation = "/v1beta/models/:model/operations/:operation"
 	EndpointMiniMaxVideoCreate   = "/v1/video_generation"
@@ -147,10 +159,34 @@ func NormalizeInboundEndpoint(path string) string {
 		return EndpointResponsesCompact
 	case strings.Contains(path, EndpointResponses) || isResponsesRootAliasPath(path):
 		return EndpointResponses
+	case strings.Contains(path, EndpointGeminiUploadEnvFiles):
+		return EndpointGeminiUploadEnvFiles
+	case strings.Contains(path, "/upload/v1beta/sessions/"), strings.Contains(path, EndpointGeminiUploadFiles):
+		return EndpointGeminiUploadFiles
 	case strings.Contains(path, EndpointGeminiModels):
 		return EndpointGeminiModels
 	case strings.Contains(path, EndpointGeminiCachedContents):
 		return EndpointGeminiCachedContents
+	case strings.Contains(path, EndpointGeminiInteractions):
+		return EndpointGeminiInteractions
+	case strings.Contains(path, EndpointGeminiDecisions):
+		return EndpointGeminiDecisions
+	case strings.Contains(path, EndpointGeminiGeneratedFiles):
+		return EndpointGeminiGeneratedFiles
+	case strings.Contains(path, EndpointGeminiEnvironments):
+		return EndpointGeminiEnvironments
+	case strings.Contains(path, EndpointGeminiFiles):
+		return EndpointGeminiFiles
+	case strings.Contains(path, EndpointGeminiVoices):
+		return EndpointGeminiVoices
+	case strings.Contains(path, EndpointGeminiAgents):
+		return EndpointGeminiAgents
+	case strings.Contains(path, EndpointGeminiCredentials):
+		return EndpointGeminiCredentials
+	case strings.Contains(path, EndpointGeminiTriggers):
+		return EndpointGeminiTriggers
+	case strings.Contains(path, EndpointGeminiWebhooks):
+		return EndpointGeminiWebhooks
 	default:
 		return normalizeEndpointResourceIDs(path)
 	}
@@ -363,13 +399,26 @@ func DeriveUpstreamEndpoint(inbound, rawRequestPath, platform string) string {
 		return EndpointSystemOne
 
 	case service.PlatformGemini:
-		if inbound == EndpointGeminiVideoCreate || inbound == EndpointGeminiVideoOperation {
+		switch inbound {
+		case EndpointGeminiVideoCreate,
+			EndpointGeminiVideoOperation,
+			EndpointGeminiCachedContents,
+			EndpointGeminiInteractions,
+			EndpointGeminiDecisions,
+			EndpointGeminiFiles,
+			EndpointGeminiUploadFiles,
+			EndpointGeminiGeneratedFiles,
+			EndpointGeminiVoices,
+			EndpointGeminiAgents,
+			EndpointGeminiEnvironments,
+			EndpointGeminiUploadEnvFiles,
+			EndpointGeminiCredentials,
+			EndpointGeminiTriggers,
+			EndpointGeminiWebhooks:
 			return inbound
+		default:
+			return EndpointGeminiModels
 		}
-		if inbound == EndpointGeminiCachedContents {
-			return EndpointGeminiCachedContents
-		}
-		return EndpointGeminiModels
 
 	case service.PlatformAntigravity:
 		// Antigravity accounts serve both Claude and Gemini.

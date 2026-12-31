@@ -106,6 +106,7 @@ func provideCleanup(
 	usageCleanup *service.UsageCleanupService,
 	idempotencyCleanup *service.IdempotencyCleanupService,
 	geminiCachedContent *service.GeminiCachedContentService,
+	geminiResources *service.GeminiAPIResourceService,
 	batchImageCleanup *service.BatchImageCleanupService,
 	batchImageWorker *service.BatchImageWorkerRuntime,
 	pricing *service.PricingService,
@@ -256,6 +257,10 @@ func provideCleanup(
 				if idempotencyCleanup != nil {
 					idempotencyCleanup.Stop()
 				}
+				return nil
+			}},
+			{"GeminiAPIResourceService", func() error {
+				geminiResources.Stop()
 				return nil
 			}},
 			{"GeminiCachedContentService", func() error {

@@ -922,7 +922,7 @@ func (s *GeminiCachedContentService) boundAccount(ctx context.Context, record *G
 	if account == nil {
 		return nil, nil
 	}
-	if !IsGeminiExplicitCacheAccount(account) {
+	if !IsGeminiExplicitCacheAccount(account) || !account.AllowsGeminiProjectKey(record.APIKeyID, false) {
 		return nil, errGeminiCachedContentAccountUnsupported
 	}
 	return account, nil

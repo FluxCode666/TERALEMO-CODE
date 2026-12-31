@@ -40,6 +40,20 @@ func TestNormalizeInboundEndpoint(t *testing.T) {
 		{"/v1beta/models", EndpointGeminiModels},
 		{"/v1beta/cachedContents", EndpointGeminiCachedContents},
 		{"/v1beta/cachedContents/gfo2i2haszm3wbwiyivyok5cyddubfwsr77efg7h", EndpointGeminiCachedContents},
+		{"/v1beta/interactions", EndpointGeminiInteractions},
+		{"/v1beta/interactions/v1_abc123/cancel", EndpointGeminiInteractions},
+		{"/v1beta/decisions", EndpointGeminiDecisions},
+		{"/v1beta/files/abc123:download", EndpointGeminiFiles},
+		{"/v1beta/files:register", EndpointGeminiFiles},
+		{"/v1beta/generatedFiles", EndpointGeminiGeneratedFiles},
+		{"/upload/v1beta/files", EndpointGeminiUploadFiles},
+		{"/v1beta/voices/voice_123", EndpointGeminiVoices},
+		{"/v1beta/agents/templates/tpl_123", EndpointGeminiAgents},
+		{"/v1beta/environments/env_123/files/out.csv", EndpointGeminiEnvironments},
+		{"/upload/v1beta/environments/env_123/files/in.csv", EndpointGeminiUploadEnvFiles},
+		{"/v1beta/credentials/cred_123", EndpointGeminiCredentials},
+		{"/v1beta/triggers/trg_123/executions", EndpointGeminiTriggers},
+		{"/v1beta/webhooks/whk_123:ping", EndpointGeminiWebhooks},
 
 		// Prefixed paths (antigravity, openai) — root Responses.
 		{"/antigravity/v1/messages", EndpointMessages},
@@ -144,6 +158,17 @@ func TestDeriveUpstreamEndpoint(t *testing.T) {
 		// Gemini.
 		{"gemini models", EndpointGeminiModels, "/v1beta/models/gemini:gen", service.PlatformGemini, EndpointGeminiModels},
 		{"gemini cached contents", EndpointGeminiCachedContents, "/v1beta/cachedContents/abc", service.PlatformGemini, EndpointGeminiCachedContents},
+		{"gemini interactions", EndpointGeminiInteractions, "/v1beta/interactions/v1_abc", service.PlatformGemini, EndpointGeminiInteractions},
+		{"gemini decisions", EndpointGeminiDecisions, "/v1beta/decisions", service.PlatformGemini, EndpointGeminiDecisions},
+		{"gemini files", EndpointGeminiFiles, "/v1beta/files/abc", service.PlatformGemini, EndpointGeminiFiles},
+		{"gemini upload files", EndpointGeminiUploadFiles, "/upload/v1beta/files", service.PlatformGemini, EndpointGeminiUploadFiles},
+		{"gemini voices", EndpointGeminiVoices, "/v1beta/voices", service.PlatformGemini, EndpointGeminiVoices},
+		{"gemini agents", EndpointGeminiAgents, "/v1beta/agents", service.PlatformGemini, EndpointGeminiAgents},
+		{"gemini environments", EndpointGeminiEnvironments, "/v1beta/environments/env_1/files/a.txt", service.PlatformGemini, EndpointGeminiEnvironments},
+		{"gemini upload env files", EndpointGeminiUploadEnvFiles, "/upload/v1beta/environments/env_1/files/a.txt", service.PlatformGemini, EndpointGeminiUploadEnvFiles},
+		{"gemini credentials", EndpointGeminiCredentials, "/v1beta/credentials", service.PlatformGemini, EndpointGeminiCredentials},
+		{"gemini triggers", EndpointGeminiTriggers, "/v1beta/triggers", service.PlatformGemini, EndpointGeminiTriggers},
+		{"gemini webhooks", EndpointGeminiWebhooks, "/v1beta/webhooks/whk_1:ping", service.PlatformGemini, EndpointGeminiWebhooks},
 
 		// OpenAI — root Responses.
 		{"openai responses root", EndpointResponses, "/v1/responses", service.PlatformOpenAI, EndpointResponses},
