@@ -494,6 +494,7 @@ const clientTabs = computed((): TabConfig[] => {
     case 'gemini':
       return [
         { id: 'gemini', label: t('keys.useKeyModal.cliTabs.geminiCli'), icon: SparkleIcon },
+        { id: 'gemini-api', label: t('keys.useKeyModal.cliTabs.geminiApiCli'), icon: SparkleIcon },
         { id: 'codex', label: t('keys.useKeyModal.cliTabs.codexCli'), icon: TerminalIcon },
         { id: 'opencode', label: t('keys.useKeyModal.cliTabs.opencode'), icon: TerminalIcon }
       ]
@@ -576,7 +577,9 @@ const platformDescription = computed(() => {
       }
       return t('keys.useKeyModal.openai.description')
     case 'gemini':
-      return t('keys.useKeyModal.gemini.description')
+      return activeClientTab.value === 'gemini-api'
+        ? t('keys.useKeyModal.geminiApi.description')
+        : t('keys.useKeyModal.gemini.description')
     case 'antigravity':
       return t('keys.useKeyModal.antigravity.description')
     case 'grok':
@@ -624,7 +627,9 @@ const platformNote = computed(() => {
         ? t('keys.useKeyModal.openai.noteWindows')
         : t('keys.useKeyModal.openai.note')
     case 'gemini':
-      return t('keys.useKeyModal.gemini.note')
+      return activeClientTab.value === 'gemini-api'
+        ? t('keys.useKeyModal.geminiApi.note')
+        : t('keys.useKeyModal.gemini.note')
     case 'antigravity':
       return activeClientTab.value === 'claude'
         ? t('keys.useKeyModal.antigravity.claudeNote')
@@ -803,6 +808,9 @@ const currentFiles = computed((): FileConfig[] => {
     case 'gemini':
       if (activeClientTab.value === 'codex') {
         return generateRoutedCodexFiles(apiBase, apiKey, 'gemini')
+      }
+      if (activeClientTab.value === 'gemini-api') {
+        return generateGeminiApiCliFiles(baseUrl, apiKey)
       }
       return [generateGeminiCliContent(baseUrl, apiKey)]
     case 'antigravity':
@@ -1034,6 +1042,39 @@ ${keyword('$env:')}${variable('GEMINI_MODEL')}${operator('=')}${string(`"${model
   }
 
   return { path, content, highlighted }
+}
+
+// gemini-api appends /v1beta/... and /upload/v1beta/... itself, so --server-url must not carry a version suffix.
+function generateGeminiApiCliFiles(baseUrl: string, apiKey: string): FileConfig[] {
+  const serverUrl = baseUrl.replace(/\/+$/, '').replace(/\/v1(?:beta)?$/, '').replace(/\/+$/, '')
+  let path: string
+  let envContent: string
+
+  switch (activeTab.value) {
+    case 'cmd':
+      path = 'Command Prompt'
+      envContent = `set GEMINI_API_KEY=${apiKey}`
+      break
+    case 'powershell':
+      path = 'PowerShell'
+      envContent = `$env:GEMINI_API_KEY="${apiKey}"`
+      break
+    default:
+      path = 'Terminal'
+      envContent = `export GEMINI_API_KEY="${apiKey}"`
+  }
+
+  const examples = [
+    'models list',
+    'generate "Explain consistent hashing in three sentences."',
+    'image "A friendly robot mascot" --out ./assets/',
+    'files upload ./report.pdf'
+  ].map((command) => `gemini-api ${command} --server-url "${serverUrl}"`)
+
+  return [
+    { path, content: envContent },
+    { path, content: examples.join('\n'), hint: t('keys.useKeyModal.geminiApi.serverUrlHint') }
+  ]
 }
 
 function generateOpenAIFiles(baseUrl: string, apiKey: string): FileConfig[] {

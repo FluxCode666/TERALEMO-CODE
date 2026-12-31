@@ -1889,6 +1889,8 @@
           </div>
         </div>
 
+        <GeminiProjectOwnerField v-if="form.platform === 'gemini'" v-model="geminiProjectOwner" />
+
         <!-- Gemini 显式缓存上游开关：仅自定义地址的 Gemini API Key 账号 -->
         <div
           v-if="form.platform === 'gemini' && !isOfficialGeminiBaseUrl(apiKeyBaseUrl)"
@@ -4163,6 +4165,8 @@ import { applyVirtualPoolBinding } from '@/components/account/virtualPoolBinding
 
 const virtualPoolId = ref('')
 import ImageProtocolField from './ImageProtocolField.vue'
+import GeminiProjectOwnerField from './GeminiProjectOwnerField.vue'
+import { applyGeminiProjectOwner } from '@/utils/geminiProjectOwner'
 import VideoProtocolField from './VideoProtocolField.vue'
 import VideoPrivacyField from './VideoPrivacyField.vue'
 import VideoCapabilityField from './VideoCapabilityField.vue'
@@ -4723,6 +4727,7 @@ const DEFAULT_POOL_MODE_RETRY_COUNT = 3
 const MAX_POOL_MODE_RETRY_COUNT = 10
 const DEFAULT_POOL_MODE_RETRY_STATUS_CODES = [401, 403, 429]
 const poolModeEnabled = ref(false)
+const geminiProjectOwner = ref('')
 const explicitCacheUpstreamEnabled = ref(false)
 const explicitCacheUpstreamMaxTTL = ref<string | number>('')
 const poolModeRetryCount = ref(DEFAULT_POOL_MODE_RETRY_COUNT)
@@ -5756,6 +5761,7 @@ const resetForm = () => {
   poolModeEnabled.value = false
   poolModeRetryCount.value = DEFAULT_POOL_MODE_RETRY_COUNT
   poolModeRetryStatusCodesInput.value = ''
+  geminiProjectOwner.value = ''
   explicitCacheUpstreamEnabled.value = false
   explicitCacheUpstreamMaxTTL.value = ''
   customErrorCodesEnabled.value = false
@@ -6307,6 +6313,10 @@ const handleSubmit = async () => {
     }
   }
 
+  if (form.platform === 'gemini' && !applyGeminiProjectOwner(credentials, geminiProjectOwner.value)) {
+    appStore.showError(t('admin.accounts.geminiProjectOwnerInvalid'))
+    return
+  }
   applyExplicitCacheUpstreamCredentials(
     credentials,
     form.platform === 'gemini' && !isOfficialGeminiBaseUrl(apiKeyBaseUrl.value) && explicitCacheUpstreamEnabled.value,

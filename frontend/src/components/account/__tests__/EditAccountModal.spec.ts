@@ -2077,6 +2077,20 @@ describe('EditAccountModal gemini explicit cache upstream switch', () => {
     expect(wrapper.find('[data-testid="explicit-cache-upstream-section"]').exists()).toBe(false)
   })
 
+  it('loads a dedicated project owner, rejects invalid IDs and allows a return to sharing', async () => {
+    const account = buildGeminiApiKeyAccount({ gemini_project_owner_key_id: 123 })
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    const owner = wrapper.get('[data-testid="gemini-project-owner"]')
+    expect((owner.element as HTMLInputElement).value).toBe('123')
+    await owner.setValue('0')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock).not.toHaveBeenCalled()
+    await owner.setValue('')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials).not.toHaveProperty('gemini_project_owner_key_id')
+  })
+
   it('loads and saves the switch and ttl limit for a custom upstream', async () => {
     const account = buildGeminiApiKeyAccount({
       base_url: 'https://upstream.example.com',

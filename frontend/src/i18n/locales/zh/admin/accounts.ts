@@ -988,6 +988,10 @@ export default {
       poolModeRetryCountHint: '仅在池模式下生效。0 表示不原地重试；默认 {default}，最大 {max}。',
       poolModeRetryStatusCodes: '同账号重试状态码',
       poolModeRetryStatusCodesHint: '仅在池模式下生效。以英文逗号分隔的 HTTP 状态码（100-599），命中时触发同账号重试。留空使用默认值（{default}）。',
+      geminiProjectOwner: '专属网关 API Key ID（可选）',
+      geminiProjectShared: '留空共享此账号',
+      geminiProjectOwnerInvalid: '请输入网关 API Key 的正整数 ID。',
+      geminiProjectOwnerHint: '仅为独立的 AI Studio 项目填写。填写后，此账号只接受指定 Key 的请求，并开放 Webhooks、Triggers 和项目级任务领取。恢复共享前，请先移除项目中的 Webhooks 和定时任务。',
       explicitCacheUpstream: '上游支持显式缓存',
       explicitCacheUpstreamHint: '仅当上游是已支持显式缓存的本系统时开启',
       explicitCacheUpstreamInfo:

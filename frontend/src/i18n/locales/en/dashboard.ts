@@ -210,6 +210,7 @@ export default {
       cliTabs: {
         claudeCode: 'Claude Code',
         geminiCli: 'Gemini CLI',
+        geminiApiCli: 'Gemini API CLI',
         codexCli: 'Codex CLI',
         codexCliWs: 'Codex CLI (WebSocket)',
         grokCli: 'Grok CLI',
@@ -231,6 +232,12 @@ export default {
         description: 'Add the following environment variables to your terminal profile or run directly in terminal to configure Gemini CLI access.',
         modelComment: 'If you have Gemini 3 access, you can use: gemini-3-pro-preview',
         note: 'These environment variables will be active in the current terminal session. For permanent configuration, add them to ~/.bashrc, ~/.zshrc, or the appropriate configuration file.',
+      },
+      geminiApi: {
+        description:
+          "gemini-api is Google's stateless command-line client built on the Interactions API. It is a different program from the older Gemini CLI. Set your API key, then run the example commands below.",
+        serverUrlHint: 'Every command needs --server-url set to the bare gateway address, without a /v1beta or /v1 suffix.',
+        note: 'Works with AI Studio API Key and AI Studio OAuth accounts in the Gemini group. The environment variable lasts for the current terminal session only; to keep it, add it to ~/.bashrc, ~/.zshrc, or your system environment variables.',
       },
       grok: {
         description:

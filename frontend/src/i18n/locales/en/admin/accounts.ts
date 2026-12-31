@@ -885,6 +885,10 @@ export default {
       poolModeRetryStatusCodes: 'Retry Status Codes',
       poolModeRetryStatusCodesHint:
         'Comma-separated HTTP status codes (100-599) that trigger same-account retry in pool mode. Leave blank to use defaults ({default}).',
+      geminiProjectOwner: 'Dedicated gateway API key ID (optional)',
+      geminiProjectShared: 'Leave blank to share this account',
+      geminiProjectOwnerInvalid: 'Enter a positive integer gateway API key ID.',
+      geminiProjectOwnerHint: 'Use only for a dedicated AI Studio project. This account will serve only the specified key and allow webhooks, triggers and project-wide task leasing. Remove project webhooks and schedules before sharing the account again.',
       explicitCacheUpstream: 'Upstream Supports Explicit Caching',
       explicitCacheUpstreamHint: 'Enable only when the upstream is this system with explicit caching support',
       explicitCacheUpstreamInfo:
