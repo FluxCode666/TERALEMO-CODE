@@ -2274,6 +2274,7 @@ export interface UserErrorRequest {
   request_type?: number
   stream?: boolean
   user_agent?: string
+  request_id?: string
 }
 
 export interface UserErrorRequestDetail extends UserErrorRequest {
