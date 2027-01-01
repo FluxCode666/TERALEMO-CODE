@@ -126,6 +126,8 @@ func TestToUserErrorRequestDetail_WhitelistAndRedacts(t *testing.T) {
 			UserAgent:        "codex_cli_rs/0.125.0",
 			GroupName:        "grp-a",
 			Stream:           true,
+			ClientRequestID:  "3f039b2b-1836-4cc3-b2b6-3989bbc37a28",
+			RequestID:        "req_upstream_secret",
 		},
 		ErrorBody:          `{"error":{"message":"upstream failed","type":"server_error"}}`,
 		UpstreamStatusCode: &upstreamStatus,
@@ -164,13 +166,18 @@ func TestToUserErrorRequestDetail_WhitelistAndRedacts(t *testing.T) {
 		t.Errorf("want stream=true")
 	}
 
+	// 请求 ID 只取本系统生成的 client_request_id
+	if out.RequestID != "3f039b2b-1836-4cc3-b2b6-3989bbc37a28" {
+		t.Errorf("want request_id from client_request_id, got %q", out.RequestID)
+	}
+
 	// 序列化后不含敏感字段
 	b, err := json.Marshal(out)
 	if err != nil {
 		t.Fatalf("json.Marshal failed: %v", err)
 	}
 	raw := string(b)
-	for _, forbidden := range []string{"user_email", "upstream_endpoint"} {
+	for _, forbidden := range []string{"user_email", "upstream_endpoint", "req_upstream_secret"} {
 		if strings.Contains(raw, forbidden) {
 			t.Errorf("sensitive field %q leaked in JSON output: %s", forbidden, raw)
 		}

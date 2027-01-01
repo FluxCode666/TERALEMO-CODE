@@ -39,6 +39,7 @@ const messages: Record<string, string> = {
   'admin.dashboard.hour': 'Hour',
   'admin.users.columnSettings': 'Columns',
   'admin.usage.group': 'Group',
+  'admin.usage.requestId': 'Request ID',
   'admin.usage.billingType': 'Billing type',
   'admin.usage.billingMode': 'Billing mode',
   'admin.usage.allTypes': 'All types',
@@ -234,6 +235,22 @@ describe('user UsageView', () => {
     expect(getAvailable).toHaveBeenCalled()
   })
 
+  it('shows the system request ID column by default and never offers the upstream one', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+
+    const columns = wrapper.findComponent(UsageTable).props('columns') as { key: string; label: string }[]
+    expect(columns.find((column) => column.key === 'request_id')?.label).toBe('Request ID')
+
+    await wrapper.find('[data-testid="usage-column-settings"]').trigger('click')
+    expect(wrapper.find('[data-testid="usage-column-toggle-request_id"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="usage-column-toggle-upstream_request_id"]').exists()).toBe(false)
+
+    await wrapper.findAll('button').find((button) => button.text() === 'Error records')!.trigger('click')
+    expect((wrapper.vm as any).errVisibleColumnKeys).toContain('request_id')
+    wrapper.unmount()
+  })
+
   it('includes API keys after the first page in both record filters and queries by the selected key', async () => {
     const firstPageKeys = Array.from({ length: 100 }, (_, index) => ({
       id: index + 1,
@@ -399,8 +416,8 @@ describe('user UsageView', () => {
     expect(showSuccess).toHaveBeenCalled()
     expect(csvContent.startsWith('\uFEFF')).toBe(true)
     expect(csvContent.slice(1)).toBe([
-      'Time,API Key Name,Model,Reasoning Effort,Inbound Endpoint,IP Address,Type,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms)',
-      '2026-03-08T00:00:00Z,demo-key,gpt-5.4,-,,203.0.113.10,Sync,Token,4057,101,278272,4,1,0.09288300,0.09288300,12,345',
+      'Time,API Key Name,Model,Reasoning Effort,Inbound Endpoint,IP Address,Type,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms),Request ID',
+      '2026-03-08T00:00:00Z,demo-key,gpt-5.4,-,,203.0.113.10,Sync,Token,4057,101,278272,4,1,0.09288300,0.09288300,12,345,req-user-export',
     ].join('\n'))
     expect(csvContent).toContain('IP Address')
     expect(csvContent).toContain('203.0.113.10')

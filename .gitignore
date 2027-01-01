@@ -25,6 +25,8 @@ coverage.html
 
 # 依赖（使用 go mod）
 vendor/
+# npm 上的 xlsx 停在有漏洞的 0.18.5，官方修复版只在 SheetJS CDN 发布，故随仓库提交
+!frontend/vendor/
 
 # Go 编译缓存
 backend/.gocache/
