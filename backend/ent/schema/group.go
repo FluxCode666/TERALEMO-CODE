@@ -223,6 +223,9 @@ func (Group) Fields() []ent.Field {
 		field.Bool("claude_code_strict").
 			Default(false).
 			Comment("仅允许 Claude Code 客户端时，是否启用严格校验"),
+		field.Bool("antigravity_cli_only").
+			Default(false).
+			Comment("是否仅允许 Antigravity CLI（agy）客户端（仅 gemini 平台使用）"),
 		field.Int64("fallback_group_id").
 			Optional().
 			Nillable().

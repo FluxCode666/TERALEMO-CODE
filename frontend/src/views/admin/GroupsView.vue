@@ -1463,6 +1463,47 @@
           </div>
         </div>
 
+        <!-- Antigravity CLI 客户端限制（仅 gemini 平台） -->
+        <div v-if="createForm.platform === 'gemini'" class="border-t pt-4">
+          <div class="mb-1.5 flex items-center gap-1">
+            <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+              {{ t("admin.groups.antigravityCli.title") }}
+            </label>
+            <div class="group relative inline-flex">
+              <Icon
+                name="questionCircle"
+                size="sm"
+                :stroke-width="2"
+                class="cursor-help text-gray-400 transition-colors hover:text-primary-500 dark:text-gray-500 dark:hover:text-primary-400"
+              />
+              <div
+                class="pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-72 opacity-0 transition-all duration-200 group-hover:pointer-events-auto group-hover:opacity-100"
+              >
+                <div class="rounded-lg bg-gray-900 p-3 text-white shadow-lg dark:bg-gray-800">
+                  <p class="text-xs leading-relaxed text-gray-300">
+                    {{ t("admin.groups.antigravityCli.tooltip") }}
+                  </p>
+                  <div class="absolute -bottom-1.5 left-3 h-3 w-3 rotate-45 bg-gray-900 dark:bg-gray-800"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="flex items-center gap-3">
+            <Toggle
+              v-model="createForm.antigravity_cli_only"
+              :aria-label="t('admin.groups.antigravityCli.title')"
+              data-testid="create-antigravity-cli-only"
+            />
+            <span class="text-sm text-gray-500 dark:text-gray-400">
+              {{
+                createForm.antigravity_cli_only
+                  ? t("admin.groups.antigravityCli.enabled")
+                  : t("admin.groups.antigravityCli.disabled")
+              }}
+            </span>
+          </div>
+        </div>
+
         <!-- Codex 网页搜索按次计费（仅 openai 平台） -->
         <div
           v-if="createForm.platform === 'openai'"
@@ -3123,6 +3164,47 @@
             <p class="input-hint">
               {{ t("admin.groups.claudeCode.fallbackHint") }}
             </p>
+          </div>
+        </div>
+
+        <!-- Antigravity CLI 客户端限制（仅 gemini 平台） -->
+        <div v-if="editForm.platform === 'gemini'" class="border-t pt-4">
+          <div class="mb-1.5 flex items-center gap-1">
+            <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+              {{ t("admin.groups.antigravityCli.title") }}
+            </label>
+            <div class="group relative inline-flex">
+              <Icon
+                name="questionCircle"
+                size="sm"
+                :stroke-width="2"
+                class="cursor-help text-gray-400 transition-colors hover:text-primary-500 dark:text-gray-500 dark:hover:text-primary-400"
+              />
+              <div
+                class="pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-72 opacity-0 transition-all duration-200 group-hover:pointer-events-auto group-hover:opacity-100"
+              >
+                <div class="rounded-lg bg-gray-900 p-3 text-white shadow-lg dark:bg-gray-800">
+                  <p class="text-xs leading-relaxed text-gray-300">
+                    {{ t("admin.groups.antigravityCli.tooltip") }}
+                  </p>
+                  <div class="absolute -bottom-1.5 left-3 h-3 w-3 rotate-45 bg-gray-900 dark:bg-gray-800"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="flex items-center gap-3">
+            <Toggle
+              v-model="editForm.antigravity_cli_only"
+              :aria-label="t('admin.groups.antigravityCli.title')"
+              data-testid="edit-antigravity-cli-only"
+            />
+            <span class="text-sm text-gray-500 dark:text-gray-400">
+              {{
+                editForm.antigravity_cli_only
+                  ? t("admin.groups.antigravityCli.enabled")
+                  : t("admin.groups.antigravityCli.disabled")
+              }}
+            </span>
           </div>
         </div>
 
@@ -5041,6 +5123,8 @@ const createForm = reactive({
   // Claude Code 客户端限制（仅 anthropic 平台使用）
   claude_code_only: false,
   claude_code_strict: false,
+  // Antigravity CLI 客户端限制（仅 gemini 平台使用）
+  antigravity_cli_only: false,
   fallback_group_id: null as number | null,
   fallback_group_id_on_invalid_request: null as number | null,
   // OpenAI Messages 调度配置（仅 openai 平台使用）
@@ -5412,6 +5496,8 @@ const editForm = reactive({
   // Claude Code 客户端限制（仅 anthropic 平台使用）
   claude_code_only: false,
   claude_code_strict: false,
+  // Antigravity CLI 客户端限制（仅 gemini 平台使用）
+  antigravity_cli_only: false,
   fallback_group_id: null as number | null,
   fallback_group_id_on_invalid_request: null as number | null,
   // OpenAI Messages 调度配置（仅 openai 平台使用）
@@ -5884,6 +5970,7 @@ const closeCreateModal = () => {
   createForm.profit_safety_buffer_percent = 0;
   createForm.claude_code_only = false;
   createForm.claude_code_strict = false;
+  createForm.antigravity_cli_only = false;
   createForm.fallback_group_id = null;
   createForm.fallback_group_id_on_invalid_request = null;
   resetMessagesDispatchFormState(createForm);
@@ -6202,6 +6289,7 @@ const handleEdit = async (group: AdminGroup) => {
   );
   editForm.claude_code_only = group.claude_code_only || false;
   editForm.claude_code_strict = group.claude_code_strict || false;
+  editForm.antigravity_cli_only = group.antigravity_cli_only || false;
   editForm.fallback_group_id = group.fallback_group_id;
   editForm.fallback_group_id_on_invalid_request =
     group.fallback_group_id_on_invalid_request;
@@ -6808,6 +6896,9 @@ watch(
       createForm.profit_min_margin_percent = 0;
       createForm.profit_safety_buffer_percent = 0;
     }
+    if (newVal !== "gemini") {
+      createForm.antigravity_cli_only = false;
+    }
     createForm.max_reasoning_effort = normalizeReasoningEffortForPlatform(
       newVal,
       createForm.max_reasoning_effort,
@@ -6885,6 +6976,9 @@ watch(
     if (!["openai", "antigravity", "anthropic", "gemini"].includes(newVal)) {
       editForm.require_oauth_only = false;
       editForm.require_privacy_set = false;
+    }
+    if (newVal !== 'gemini') {
+      editForm.antigravity_cli_only = false;
     }
     resetDisabledBatchImagePricing(editForm);
     if (editingGroup.value) {

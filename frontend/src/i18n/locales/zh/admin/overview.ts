@@ -1168,6 +1168,13 @@ export default {
         fallbackHint: '非 Claude Code 请求将使用此分组，留空则直接拒绝',
         noFallback: '不降级（直接拒绝）'
       },
+      antigravityCli: {
+        title: 'Antigravity CLI 客户端限制',
+        tooltip:
+          '启用后，此分组仅允许 Antigravity CLI（agy）访问。Gemini CLI、SDK、curl 等其他客户端的推理请求将被拒绝（403），只读 GET 请求（模型列表、用量等）不受影响。',
+        enabled: '仅限 Antigravity CLI (agy)',
+        disabled: '允许所有客户端'
+      },
       openaiMessages: {
         title: 'OpenAI Messages 调度配置',
         allowDispatch: '允许 /v1/messages 调度',

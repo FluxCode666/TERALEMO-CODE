@@ -169,6 +169,49 @@ describe('UseKeyModal', () => {
     })
   })
 
+  it('shows only Antigravity CLI setup for agy-only Gemini groups', async () => {
+    const wrapper = mount(UseKeyModal, {
+      props: {
+        show: true,
+        apiKey: 'sk-gemini-test',
+        baseUrl: 'https://example.com/v1',
+        platform: 'gemini',
+        antigravityCliOnly: true
+      },
+      global: {
+        stubs: {
+          BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+          Icon: { template: '<span />' }
+        }
+      }
+    })
+
+    const clientTabs = wrapper.find('nav[aria-label="Client"]').text()
+    expect(clientTabs).toContain('keys.useKeyModal.cliTabs.antigravityCli')
+    expect(clientTabs).not.toContain('keys.useKeyModal.cliTabs.geminiCli')
+    expect(clientTabs).not.toContain('keys.useKeyModal.cliTabs.geminiApiCli')
+    expect(clientTabs).not.toContain('keys.useKeyModal.cliTabs.codexCli')
+    expect(clientTabs).not.toContain('keys.useKeyModal.cliTabs.opencode')
+
+    const blocks = wrapper.findAll('pre code').map((code) => code.text())
+    expect(blocks.join('\n')).toContain('export GOOGLE_GEMINI_BASE_URL="https://example.com"')
+    expect(blocks.join('\n')).toContain('export GEMINI_API_KEY="YOUR_API_KEY"')
+    expect(blocks.join('\n')).toContain('"modelProvider": "gemini"')
+    expect(wrapper.text()).toContain('~/.gemini/antigravity-cli/settings.json')
+    expect(wrapper.text()).toContain('keys.useKeyModal.agy.note')
+
+    const cmdTab = wrapper.findAll('button').find(
+      (button) => button.text().trim() === 'Windows CMD'
+    )
+    expect(cmdTab).toBeDefined()
+    await cmdTab!.trigger('click')
+    await nextTick()
+    const cmdBlocks = wrapper.findAll('pre code').map((code) => code.text()).join('\n')
+    expect(cmdBlocks).toContain('set GOOGLE_GEMINI_BASE_URL=https://example.com')
+    expect(cmdBlocks).toContain('set GEMINI_API_KEY=YOUR_API_KEY')
+    expect(wrapper.text()).toContain('%USERPROFILE%\\.gemini\\antigravity-cli\\settings.json')
+  })
+
   it('omits the attribution override from every standard Claude Code setup form', async () => {
     const wrapper = mount(UseKeyModal, {
       props: {

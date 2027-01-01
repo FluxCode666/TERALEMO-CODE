@@ -12,7 +12,7 @@ import (
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 30 // v30: include group claude_code_strict
+const apiKeyAuthSnapshotVersion = 31 // v31: include group antigravity_cli_only
 
 func cloneEnterpriseMemberContext(src *EnterpriseMemberContext) *EnterpriseMemberContext {
 	if src == nil {
@@ -443,6 +443,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			ModelPricing:                    apiKey.Group.ModelPricing,
 			ClaudeCodeOnly:                  apiKey.Group.ClaudeCodeOnly,
 			ClaudeCodeStrict:                apiKey.Group.ClaudeCodeStrict,
+			AntigravityCLIOnly:              apiKey.Group.AntigravityCLIOnly,
 			FallbackGroupID:                 apiKey.Group.FallbackGroupID,
 			FallbackGroupIDOnInvalidRequest: apiKey.Group.FallbackGroupIDOnInvalidRequest,
 			ModelRouting:                    apiKey.Group.ModelRouting,
@@ -554,6 +555,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			ModelPricing:                    snapshot.Group.ModelPricing,
 			ClaudeCodeOnly:                  snapshot.Group.ClaudeCodeOnly,
 			ClaudeCodeStrict:                snapshot.Group.ClaudeCodeStrict,
+			AntigravityCLIOnly:              snapshot.Group.AntigravityCLIOnly,
 			FallbackGroupID:                 snapshot.Group.FallbackGroupID,
 			FallbackGroupIDOnInvalidRequest: snapshot.Group.FallbackGroupIDOnInvalidRequest,
 			ModelRouting:                    snapshot.Group.ModelRouting,

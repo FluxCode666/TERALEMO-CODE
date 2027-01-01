@@ -282,6 +282,7 @@ type CreateGroupInput struct {
 	AudioSTTPricePerHour         *float64
 	ClaudeCodeOnly               bool   // 仅允许 Claude Code 客户端
 	ClaudeCodeStrict             bool   // 严格校验 Claude Code 客户端（ClaudeCodeOnly 开启时生效）
+	AntigravityCLIOnly           bool   // 仅允许 Antigravity CLI（agy）客户端（仅 gemini 平台使用）
 	FallbackGroupID              *int64 // 降级分组 ID
 	// 无效请求兜底分组 ID（仅 anthropic 平台使用）
 	FallbackGroupIDOnInvalidRequest *int64
@@ -369,6 +370,7 @@ type UpdateGroupInput struct {
 	AudioSTTPricePerHour         *float64
 	ClaudeCodeOnly               *bool  // 仅允许 Claude Code 客户端
 	ClaudeCodeStrict             *bool  // 严格校验 Claude Code 客户端（ClaudeCodeOnly 开启时生效）
+	AntigravityCLIOnly           *bool  // 仅允许 Antigravity CLI（agy）客户端（仅 gemini 平台使用）
 	FallbackGroupID              *int64 // 降级分组 ID
 	// 无效请求兜底分组 ID（仅 anthropic 平台使用）
 	FallbackGroupIDOnInvalidRequest *int64

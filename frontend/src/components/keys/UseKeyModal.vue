@@ -299,6 +299,7 @@ interface Props {
   baseUrl: string
   platform: GroupPlatform | null
   claudeCodeOnly?: boolean
+  antigravityCliOnly?: boolean
   allowMessagesDispatch?: boolean
 }
 
@@ -369,6 +370,7 @@ const codexManifestContext = computed(() => {
 
 // Reset tabs when platform changes
 const defaultClientTab = computed(() => {
+  if (props.antigravityCliOnly && props.platform === 'gemini') return 'agy'
   if (props.claudeCodeOnly) return 'claude'
   switch (props.platform) {
     case 'openai':
@@ -386,7 +388,7 @@ const defaultClientTab = computed(() => {
   }
 })
 
-watch(() => [props.platform, props.claudeCodeOnly], () => {
+watch(() => [props.platform, props.claudeCodeOnly, props.antigravityCliOnly], () => {
   activeTab.value = 'unix'
   activeClientTab.value = defaultClientTab.value
   codexAuthMode.value = 'legacy'
@@ -476,6 +478,9 @@ const SparkleIcon = {
 
 const clientTabs = computed((): TabConfig[] => {
   if (!props.platform) return []
+  if (props.antigravityCliOnly && props.platform === 'gemini') {
+    return [{ id: 'agy', label: t('keys.useKeyModal.cliTabs.antigravityCli'), icon: SparkleIcon }]
+  }
   if (props.claudeCodeOnly) {
     return [{ id: 'claude', label: t('keys.useKeyModal.cliTabs.claudeCode'), icon: TerminalIcon }]
   }
@@ -577,6 +582,7 @@ const platformDescription = computed(() => {
       }
       return t('keys.useKeyModal.openai.description')
     case 'gemini':
+      if (props.antigravityCliOnly) return t('keys.useKeyModal.agy.description')
       return activeClientTab.value === 'gemini-api'
         ? t('keys.useKeyModal.geminiApi.description')
         : t('keys.useKeyModal.gemini.description')
@@ -627,6 +633,7 @@ const platformNote = computed(() => {
         ? t('keys.useKeyModal.openai.noteWindows')
         : t('keys.useKeyModal.openai.note')
     case 'gemini':
+      if (props.antigravityCliOnly) return t('keys.useKeyModal.agy.note')
       return activeClientTab.value === 'gemini-api'
         ? t('keys.useKeyModal.geminiApi.note')
         : t('keys.useKeyModal.gemini.note')
@@ -806,6 +813,9 @@ const currentFiles = computed((): FileConfig[] => {
       // Codex appends /responses directly and does not add /v1.
       return generateOpenAIFiles(apiBase, apiKey)
     case 'gemini':
+      if (props.antigravityCliOnly) {
+        return generateAgyCliFiles(baseRoot.replace(/\/v1beta$/, ''), apiKey)
+      }
       if (activeClientTab.value === 'codex') {
         return generateRoutedCodexFiles(apiBase, apiKey, 'gemini')
       }
@@ -1074,6 +1084,46 @@ function generateGeminiApiCliFiles(baseUrl: string, apiKey: string): FileConfig[
   return [
     { path, content: envContent },
     { path, content: examples.join('\n'), hint: t('keys.useKeyModal.geminiApi.serverUrlHint') }
+  ]
+}
+
+function generateAgyCliFiles(baseUrl: string, apiKey: string): FileConfig[] {
+  let path: string
+  let content: string
+  switch (activeTab.value) {
+    case 'unix':
+      path = 'Terminal'
+      content = `export GOOGLE_GEMINI_BASE_URL="${baseUrl}"
+export GEMINI_API_KEY="${apiKey}"`
+      break
+    case 'cmd':
+      path = 'Command Prompt'
+      content = `set GOOGLE_GEMINI_BASE_URL=${baseUrl}
+set GEMINI_API_KEY=${apiKey}`
+      break
+    case 'powershell':
+      path = 'PowerShell'
+      content = `$env:GOOGLE_GEMINI_BASE_URL="${baseUrl}"
+$env:GEMINI_API_KEY="${apiKey}"`
+      break
+    default:
+      path = 'Terminal'
+      content = ''
+  }
+
+  const settingsPath = activeTab.value === 'unix'
+    ? '~/.gemini/antigravity-cli/settings.json'
+    : '%USERPROFILE%\\.gemini\\antigravity-cli\\settings.json'
+
+  return [
+    { path, content },
+    {
+      path: settingsPath,
+      content: `{
+  "modelProvider": "gemini"
+}`,
+      hint: t('keys.useKeyModal.agy.settingsHint')
+    }
   ]
 }
 

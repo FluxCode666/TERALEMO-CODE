@@ -216,6 +216,7 @@ export default {
         grokCli: 'Grok CLI',
         systemOne: 'System One',
         opencode: 'OpenCode',
+        antigravityCli: 'Antigravity CLI (agy)',
       },
       typesafe: {
         description: 'Call Jev through the native TypeSafe System One endpoint.',
@@ -238,6 +239,13 @@ export default {
           "gemini-api is Google's stateless command-line client built on the Interactions API. It is a different program from the older Gemini CLI. Set your API key, then run the example commands below.",
         serverUrlHint: 'Every command needs --server-url set to the bare gateway address, without a /v1beta or /v1 suffix.',
         note: 'Works with AI Studio API Key and AI Studio OAuth accounts in the Gemini group. The environment variable lasts for the current terminal session only; to keep it, add it to ~/.bashrc, ~/.zshrc, or your system environment variables.',
+      },
+      agy: {
+        description:
+          'This group only accepts the Antigravity CLI (agy). Write the settings.json below, export the environment variables in your terminal, then start agy.',
+        settingsHint:
+          'Restart agy after saving. settings.json switches agy to Gemini API key mode; merge the modelProvider field if the file already exists.',
+        note: 'Do not include /v1beta in GOOGLE_GEMINI_BASE_URL (agy appends it automatically). These environment variables are active in the current terminal session; add them to ~/.bashrc, ~/.zshrc, or your shell profile for permanent configuration.'
       },
       grok: {
         description:

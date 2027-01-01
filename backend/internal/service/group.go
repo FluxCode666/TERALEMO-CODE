@@ -85,6 +85,8 @@ type Group struct {
 	// ClaudeCodeStrict 仅在 ClaudeCodeOnly 开启时生效，规则见 claude_code_strict.go。
 	ClaudeCodeStrict bool
 	FallbackGroupID  *int64
+	// AntigravityCLIOnly 仅允许 Antigravity CLI（agy）接入（仅 gemini 平台使用），规则见 antigravity_cli.go。
+	AntigravityCLIOnly bool
 	// 无效请求兜底分组（仅 anthropic 平台使用）
 	FallbackGroupIDOnInvalidRequest *int64
 

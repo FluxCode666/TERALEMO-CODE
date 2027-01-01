@@ -91,7 +91,7 @@ func GroupModelAllowlist() gin.HandlerFunc {
 
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
 		MarkIngressRejected(c, IngressRejectModelNotAllowed)
-		groupModelAllowlistErrorWriter(c)(c, http.StatusNotFound, fmt.Sprintf("Model %q is not available for this group", blocked))
+		inboundProtocolErrorWriter(c)(c, http.StatusNotFound, fmt.Sprintf("Model %q is not available for this group", blocked))
 		c.Abort()
 	}
 }
@@ -160,11 +160,11 @@ func groupModelAllowlistModelFromParams(c *gin.Context) string {
 	return ""
 }
 
-// groupModelAllowlistErrorWriter 按入口协议选择错误格式：
+// inboundProtocolErrorWriter 按入口协议选择错误格式：
 // Gemini 原生（/v1beta、/antigravity/v1beta）用 Google 格式；
 // Messages 入口（含根路径别名与 /antigravity/v1）用 Anthropic 格式；
 // 其余（OpenAI 兼容入口）用 OpenAI 格式。
-func groupModelAllowlistErrorWriter(c *gin.Context) GatewayErrorWriter {
+func inboundProtocolErrorWriter(c *gin.Context) GatewayErrorWriter {
 	path := ""
 	if c.Request != nil && c.Request.URL != nil {
 		path = c.Request.URL.Path
