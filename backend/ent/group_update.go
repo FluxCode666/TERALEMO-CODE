@@ -950,6 +950,20 @@ func (_u *GroupUpdate) SetNillableClaudeCodeStrict(v *bool) *GroupUpdate {
 	return _u
 }
 
+// SetAntigravityCliOnly sets the "antigravity_cli_only" field.
+func (_u *GroupUpdate) SetAntigravityCliOnly(v bool) *GroupUpdate {
+	_u.mutation.SetAntigravityCliOnly(v)
+	return _u
+}
+
+// SetNillableAntigravityCliOnly sets the "antigravity_cli_only" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableAntigravityCliOnly(v *bool) *GroupUpdate {
+	if v != nil {
+		_u.SetAntigravityCliOnly(*v)
+	}
+	return _u
+}
+
 // SetFallbackGroupID sets the "fallback_group_id" field.
 func (_u *GroupUpdate) SetFallbackGroupID(v int64) *GroupUpdate {
 	_u.mutation.ResetFallbackGroupID()
@@ -2000,6 +2014,9 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.ClaudeCodeStrict(); ok {
 		_spec.SetField(group.FieldClaudeCodeStrict, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.AntigravityCliOnly(); ok {
+		_spec.SetField(group.FieldAntigravityCliOnly, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.FallbackGroupID(); ok {
 		_spec.SetField(group.FieldFallbackGroupID, field.TypeInt64, value)
@@ -3393,6 +3410,20 @@ func (_u *GroupUpdateOne) SetNillableClaudeCodeStrict(v *bool) *GroupUpdateOne {
 	return _u
 }
 
+// SetAntigravityCliOnly sets the "antigravity_cli_only" field.
+func (_u *GroupUpdateOne) SetAntigravityCliOnly(v bool) *GroupUpdateOne {
+	_u.mutation.SetAntigravityCliOnly(v)
+	return _u
+}
+
+// SetNillableAntigravityCliOnly sets the "antigravity_cli_only" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableAntigravityCliOnly(v *bool) *GroupUpdateOne {
+	if v != nil {
+		_u.SetAntigravityCliOnly(*v)
+	}
+	return _u
+}
+
 // SetFallbackGroupID sets the "fallback_group_id" field.
 func (_u *GroupUpdateOne) SetFallbackGroupID(v int64) *GroupUpdateOne {
 	_u.mutation.ResetFallbackGroupID()
@@ -4473,6 +4504,9 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.ClaudeCodeStrict(); ok {
 		_spec.SetField(group.FieldClaudeCodeStrict, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.AntigravityCliOnly(); ok {
+		_spec.SetField(group.FieldAntigravityCliOnly, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.FallbackGroupID(); ok {
 		_spec.SetField(group.FieldFallbackGroupID, field.TypeInt64, value)

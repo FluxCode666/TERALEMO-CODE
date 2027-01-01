@@ -671,6 +671,20 @@ func (_c *GroupCreate) SetNillableClaudeCodeStrict(v *bool) *GroupCreate {
 	return _c
 }
 
+// SetAntigravityCliOnly sets the "antigravity_cli_only" field.
+func (_c *GroupCreate) SetAntigravityCliOnly(v bool) *GroupCreate {
+	_c.mutation.SetAntigravityCliOnly(v)
+	return _c
+}
+
+// SetNillableAntigravityCliOnly sets the "antigravity_cli_only" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableAntigravityCliOnly(v *bool) *GroupCreate {
+	if v != nil {
+		_c.SetAntigravityCliOnly(*v)
+	}
+	return _c
+}
+
 // SetFallbackGroupID sets the "fallback_group_id" field.
 func (_c *GroupCreate) SetFallbackGroupID(v int64) *GroupCreate {
 	_c.mutation.SetFallbackGroupID(v)
@@ -1231,6 +1245,10 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultClaudeCodeStrict
 		_c.mutation.SetClaudeCodeStrict(v)
 	}
+	if _, ok := _c.mutation.AntigravityCliOnly(); !ok {
+		v := group.DefaultAntigravityCliOnly
+		_c.mutation.SetAntigravityCliOnly(v)
+	}
 	if _, ok := _c.mutation.ModelRoutingEnabled(); !ok {
 		v := group.DefaultModelRoutingEnabled
 		_c.mutation.SetModelRoutingEnabled(v)
@@ -1457,6 +1475,9 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.ClaudeCodeStrict(); !ok {
 		return &ValidationError{Name: "claude_code_strict", err: errors.New(`ent: missing required field "Group.claude_code_strict"`)}
+	}
+	if _, ok := _c.mutation.AntigravityCliOnly(); !ok {
+		return &ValidationError{Name: "antigravity_cli_only", err: errors.New(`ent: missing required field "Group.antigravity_cli_only"`)}
 	}
 	if _, ok := _c.mutation.ModelRoutingEnabled(); !ok {
 		return &ValidationError{Name: "model_routing_enabled", err: errors.New(`ent: missing required field "Group.model_routing_enabled"`)}
@@ -1754,6 +1775,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ClaudeCodeStrict(); ok {
 		_spec.SetField(group.FieldClaudeCodeStrict, field.TypeBool, value)
 		_node.ClaudeCodeStrict = value
+	}
+	if value, ok := _c.mutation.AntigravityCliOnly(); ok {
+		_spec.SetField(group.FieldAntigravityCliOnly, field.TypeBool, value)
+		_node.AntigravityCliOnly = value
 	}
 	if value, ok := _c.mutation.FallbackGroupID(); ok {
 		_spec.SetField(group.FieldFallbackGroupID, field.TypeInt64, value)
@@ -2846,6 +2871,18 @@ func (u *GroupUpsert) SetClaudeCodeStrict(v bool) *GroupUpsert {
 // UpdateClaudeCodeStrict sets the "claude_code_strict" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateClaudeCodeStrict() *GroupUpsert {
 	u.SetExcluded(group.FieldClaudeCodeStrict)
+	return u
+}
+
+// SetAntigravityCliOnly sets the "antigravity_cli_only" field.
+func (u *GroupUpsert) SetAntigravityCliOnly(v bool) *GroupUpsert {
+	u.Set(group.FieldAntigravityCliOnly, v)
+	return u
+}
+
+// UpdateAntigravityCliOnly sets the "antigravity_cli_only" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateAntigravityCliOnly() *GroupUpsert {
+	u.SetExcluded(group.FieldAntigravityCliOnly)
 	return u
 }
 
@@ -4195,6 +4232,20 @@ func (u *GroupUpsertOne) SetClaudeCodeStrict(v bool) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateClaudeCodeStrict() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateClaudeCodeStrict()
+	})
+}
+
+// SetAntigravityCliOnly sets the "antigravity_cli_only" field.
+func (u *GroupUpsertOne) SetAntigravityCliOnly(v bool) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetAntigravityCliOnly(v)
+	})
+}
+
+// UpdateAntigravityCliOnly sets the "antigravity_cli_only" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateAntigravityCliOnly() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateAntigravityCliOnly()
 	})
 }
 
@@ -5767,6 +5818,20 @@ func (u *GroupUpsertBulk) SetClaudeCodeStrict(v bool) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateClaudeCodeStrict() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateClaudeCodeStrict()
+	})
+}
+
+// SetAntigravityCliOnly sets the "antigravity_cli_only" field.
+func (u *GroupUpsertBulk) SetAntigravityCliOnly(v bool) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetAntigravityCliOnly(v)
+	})
+}
+
+// UpdateAntigravityCliOnly sets the "antigravity_cli_only" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateAntigravityCliOnly() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateAntigravityCliOnly()
 	})
 }
 

@@ -69,7 +69,7 @@ func TestGatewayRoutesGroupModelAllowlistMountedOnEveryGatewayRoute(t *testing.T
 	source := string(routeSource)
 
 	// rootRoute helper：apiKeyAuth 之后、compositeTarget 之前。
-	rootHelper := regexp.MustCompile(regexp.QuoteMeta(`r.Handle(method, path, limit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, compositeTarget, requireGroupAnthropic, handler)`))
+	rootHelper := regexp.MustCompile(regexp.QuoteMeta(`r.Handle(method, path, limit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupClientRestriction, groupModelAllowlist, compositeTarget, requireGroupAnthropic, handler)`))
 	require.Regexp(t, rootHelper, source,
 		"root alias helper must place the allowlist between apiKeyAuth and compositeTarget")
 
@@ -79,10 +79,11 @@ func TestGatewayRoutesGroupModelAllowlistMountedOnEveryGatewayRoute(t *testing.T
 		marker    string
 		composite string
 	}{
-		{group: "gateway", auth: "gin.HandlerFunc(apiKeyAuth)", marker: "gateway.Use(groupModelAllowlist)", composite: "gateway.Use(compositeTarget)"},
-		{group: "gemini", auth: "middleware.APIKeyAuthWithSubscriptionGoogle(apiKeyService, subscriptionService, cfg)", marker: "gemini.Use(groupModelAllowlist)", composite: "gemini.Use(compositeGeminiTarget)"},
-		{group: "antigravityV1", auth: "gin.HandlerFunc(apiKeyAuth)", marker: "antigravityV1.Use(groupModelAllowlist)", composite: "antigravityV1.Use(requireGroupAnthropic)"},
-		{group: "antigravityV1Beta", auth: "middleware.APIKeyAuthWithSubscriptionGoogle(apiKeyService, subscriptionService, cfg)", marker: "antigravityV1Beta.Use(groupModelAllowlist)", composite: "antigravityV1Beta.Use(requireGroupGoogle)"},
+		{group: "gateway", auth: "gin.HandlerFunc(apiKeyAuth)", marker: "gateway.Use(groupClientRestriction)\n\tgateway.Use(groupModelAllowlist)", composite: "gateway.Use(compositeTarget)"},
+		{group: "gemini", auth: "middleware.APIKeyAuthWithSubscriptionGoogle(apiKeyService, subscriptionService, cfg)", marker: "gemini.Use(groupClientRestriction)\n\tgemini.Use(groupModelAllowlist)", composite: "gemini.Use(compositeGeminiTarget)"},
+		{group: "upload", auth: "middleware.APIKeyAuthWithSubscriptionGoogle(apiKeyService, subscriptionService, cfg)", marker: "upload.Use(groupClientRestriction)\n\tupload.Use(groupModelAllowlist)", composite: "upload.Use(compositeGeminiTarget)"},
+		{group: "antigravityV1", auth: "gin.HandlerFunc(apiKeyAuth)", marker: "antigravityV1.Use(groupClientRestriction)\n\tantigravityV1.Use(groupModelAllowlist)", composite: "antigravityV1.Use(requireGroupAnthropic)"},
+		{group: "antigravityV1Beta", auth: "middleware.APIKeyAuthWithSubscriptionGoogle(apiKeyService, subscriptionService, cfg)", marker: "antigravityV1Beta.Use(groupClientRestriction)\n\tantigravityV1Beta.Use(groupModelAllowlist)", composite: "antigravityV1Beta.Use(requireGroupGoogle)"},
 	}
 	for _, chain := range chains {
 		re := regexp.MustCompile(
@@ -94,7 +95,7 @@ func TestGatewayRoutesGroupModelAllowlistMountedOnEveryGatewayRoute(t *testing.T
 	}
 
 	// codexDirect 链是一条 Use 调用，直接断言顺序。
-	codexDirect := regexp.MustCompile(regexp.QuoteMeta(`codexDirect.Use(bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, compositeTarget, requireGroupAnthropic)`))
+	codexDirect := regexp.MustCompile(regexp.QuoteMeta(`codexDirect.Use(bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupClientRestriction, groupModelAllowlist, compositeTarget, requireGroupAnthropic)`))
 	require.Regexp(t, codexDirect, source, "codexDirect chain must mount the allowlist after auth and before compositeTarget")
 
 	// 所有带 apiKeyAuth 的根路径路由必须收敛到 rootRoute，避免漏挂。
@@ -209,5 +210,58 @@ func TestGatewayRoutesGroupModelAllowlistModelFreeRoutesUnaffected(t *testing.T)
 		router.ServeHTTP(w, req)
 		require.NotContains(t, w.Body.String(), "not available for this group",
 			"%s should not be blocked by the allowlist middleware, got: %s", path, w.Body.String())
+	}
+}
+
+// TestGatewayRoutesAntigravityCLIOnlyRejectsOtherProtocols 验证真实路由链上「仅限 agy」的
+// Gemini 分组：agy 的 Gemini 原生请求能走到 handler（本测试没有账号，停在更后面的校验），
+// 换其他协议或改 UA 都在入口被 403 拦下，且报错格式随入口协议。
+func TestGatewayRoutesAntigravityCLIOnlyRejectsOtherProtocols(t *testing.T) {
+	const agyUA = "google-genai-sdk/1.85.0 gl-go/go1.28-20261220-RC00 cl/1049412699 +0066243b49 X:fieldtrack,boringcrypto,nogolistexportnewformat,noruntimecgopurego"
+	const plainUA = "google-genai-sdk/1.85.0 gl-go/go1.27.4 X:fieldtrack"
+	group := &service.Group{Platform: service.PlatformGemini, Status: service.StatusActive, AntigravityCLIOnly: true}
+
+	do := func(method, path, body, ua string) *httptest.ResponseRecorder {
+		router := newGatewayRoutesTestRouterWithGroup(group)
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", ua)
+		req.Header.Set("X-Goog-Api-Client", ua)
+		req.Header.Set("x-goog-api-key", "test-key")
+		req.Header.Set("Authorization", "Bearer test-key")
+		req.Header.Set("x-api-key", "test-key")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	for _, tc := range []struct {
+		name, method, path, body string
+		wantStatus               int
+		wantBody, notWantBody    string
+	}{
+		{"plain messages on /v1", http.MethodPost, "/v1/messages", `{"model":"gemini-4-neon","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`, http.StatusForbidden, `"permission_error"`, "model_not_found"},
+		{"plain chat completions on /v1", http.MethodPost, "/v1/chat/completions", `{"model":"gemini-4-neon","messages":[{"role":"user","content":"hi"}]}`, http.StatusForbidden, `"permission_error"`, "model_not_found"},
+		{"plain responses on /v1", http.MethodPost, "/v1/responses", `{"model":"gemini-4-neon","input":"hi"}`, http.StatusForbidden, `"permission_error"`, "model_not_found"},
+		{"plain count tokens on root alias", http.MethodPost, "/messages/count_tokens", `{"model":"gemini-4-neon","messages":[]}`, http.StatusForbidden, `"permission_error"`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ua := plainUA
+			if strings.HasPrefix(tc.name, "agy ") {
+				ua = agyUA
+			}
+			w := do(tc.method, tc.path, tc.body, ua)
+			want := tc.wantStatus
+			if want == 0 {
+				require.NotEqual(t, http.StatusForbidden, w.Code, w.Body.String())
+				return
+			}
+			require.Equal(t, want, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), tc.wantBody)
+			require.Contains(t, w.Body.String(), "restricted to the Antigravity CLI")
+			if tc.notWantBody != "" {
+				require.NotContains(t, w.Body.String(), tc.notWantBody)
+			}
+		})
 	}
 }

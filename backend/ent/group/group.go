@@ -112,6 +112,8 @@ const (
 	FieldClaudeCodeOnly = "claude_code_only"
 	// FieldClaudeCodeStrict holds the string denoting the claude_code_strict field in the database.
 	FieldClaudeCodeStrict = "claude_code_strict"
+	// FieldAntigravityCliOnly holds the string denoting the antigravity_cli_only field in the database.
+	FieldAntigravityCliOnly = "antigravity_cli_only"
 	// FieldFallbackGroupID holds the string denoting the fallback_group_id field in the database.
 	FieldFallbackGroupID = "fallback_group_id"
 	// FieldFallbackGroupIDOnInvalidRequest holds the string denoting the fallback_group_id_on_invalid_request field in the database.
@@ -299,6 +301,7 @@ var Columns = []string{
 	FieldModelPricing,
 	FieldClaudeCodeOnly,
 	FieldClaudeCodeStrict,
+	FieldAntigravityCliOnly,
 	FieldFallbackGroupID,
 	FieldFallbackGroupIDOnInvalidRequest,
 	FieldModelRouting,
@@ -431,6 +434,8 @@ var (
 	DefaultClaudeCodeOnly bool
 	// DefaultClaudeCodeStrict holds the default value on creation for the "claude_code_strict" field.
 	DefaultClaudeCodeStrict bool
+	// DefaultAntigravityCliOnly holds the default value on creation for the "antigravity_cli_only" field.
+	DefaultAntigravityCliOnly bool
 	// DefaultModelRoutingEnabled holds the default value on creation for the "model_routing_enabled" field.
 	DefaultModelRoutingEnabled bool
 	// DefaultMcpXMLInject holds the default value on creation for the "mcp_xml_inject" field.
@@ -712,6 +717,11 @@ func ByClaudeCodeOnly(opts ...sql.OrderTermOption) OrderOption {
 // ByClaudeCodeStrict orders the results by the claude_code_strict field.
 func ByClaudeCodeStrict(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldClaudeCodeStrict, opts...).ToFunc()
+}
+
+// ByAntigravityCliOnly orders the results by the antigravity_cli_only field.
+func ByAntigravityCliOnly(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAntigravityCliOnly, opts...).ToFunc()
 }
 
 // ByFallbackGroupID orders the results by the fallback_group_id field.

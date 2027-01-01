@@ -241,6 +241,38 @@ describe('GroupsView duplicate action', () => {
     )
   })
 
+  it('shows the Antigravity CLI switch only for Gemini groups and saves it', async () => {
+    const group = { ...sourceGroup, platform: 'gemini' as const }
+    listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })
+    updateGroup.mockResolvedValue(group)
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'common.edit')!.trigger('click')
+    await flushPromises()
+
+    const toggle = wrapper.get('[data-testid="edit-antigravity-cli-only"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    await toggle.trigger('click')
+    await wrapper.get('#edit-group-form').trigger('submit')
+    await flushPromises()
+
+    expect(updateGroup).toHaveBeenCalledWith(
+      group.id,
+      expect.objectContaining({ antigravity_cli_only: true })
+    )
+  })
+
+  it('hides the Antigravity CLI switch for non-Gemini groups', async () => {
+    const group = { ...sourceGroup, platform: 'antigravity' as const }
+    listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'common.edit')!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="edit-antigravity-cli-only"]').exists()).toBe(false)
+  })
+
   it('hides the strict switch when all clients are allowed', async () => {
     const group = { ...sourceGroup, platform: 'anthropic' as const }
     listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })

@@ -216,7 +216,8 @@ export default {
         codexCliWs: 'Codex CLI (WebSocket)',
         grokCli: 'Grok CLI',
         systemOne: 'System One',
-        opencode: 'OpenCode'
+        opencode: 'OpenCode',
+        antigravityCli: 'Antigravity CLI (agy)'
       },
       typesafe: {
         description: '通过 TypeSafe 原生 System One 端点调用 Jev。',
@@ -242,6 +243,13 @@ export default {
           'gemini-api 是 Google 基于 Interactions API 的无状态命令行工具，与旧版 Gemini CLI 是两个不同的程序。先设置 API 密钥，再运行下方示例命令。',
         serverUrlHint: '每条命令都要带 --server-url，填写网关根地址，不要加 /v1beta 或 /v1 后缀。',
         note: '适用于 Gemini 分组中的 AI Studio API Key 和 AI Studio OAuth 账号。环境变量只在当前终端会话中生效；如需永久配置，请写入 ~/.bashrc、~/.zshrc 或系统环境变量。'
+      },
+      agy: {
+        description:
+          '此分组仅允许 Antigravity CLI（agy）接入。将以下配置写入 settings.json，并在终端设置环境变量后启动 agy。',
+        settingsHint:
+          '保存后重启 agy。settings.json 用于让 agy 使用 Gemini API Key 模式；如文件已存在，请合并 modelProvider 字段。',
+        note: 'GOOGLE_GEMINI_BASE_URL 不要带 /v1beta（agy 会自动追加）。这些环境变量仅在当前终端会话生效；如需永久配置，请加入 ~/.bashrc、~/.zshrc 或对应的配置文件。'
       },
       grok: {
         description:

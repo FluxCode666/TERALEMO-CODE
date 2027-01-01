@@ -551,6 +551,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 
 	allowImageGeneration := input.AllowImageGeneration || DefaultAllowImageGenerationForPlatform(platform)
 	allowBatchImageGeneration := input.AllowBatchImageGeneration && allowImageGeneration && platform == PlatformGemini
+	antigravityCLIOnly := input.AntigravityCLIOnly && platform == PlatformGemini
 
 	// 如果指定了复制账号的源分组，先获取账号 ID 列表
 	var accountIDsToCopy []int64
@@ -637,6 +638,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		AudioSTTPricePerHour:            audioSTTPricePerHour,
 		ClaudeCodeOnly:                  input.ClaudeCodeOnly,
 		ClaudeCodeStrict:                input.ClaudeCodeStrict,
+		AntigravityCLIOnly:              antigravityCLIOnly,
 		FallbackGroupID:                 input.FallbackGroupID,
 		FallbackGroupIDOnInvalidRequest: fallbackOnInvalidRequest,
 		ModelRouting:                    input.ModelRouting,
@@ -998,6 +1000,12 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	}
 	if input.ClaudeCodeStrict != nil {
 		group.ClaudeCodeStrict = *input.ClaudeCodeStrict
+	}
+	if input.AntigravityCLIOnly != nil {
+		group.AntigravityCLIOnly = *input.AntigravityCLIOnly
+	}
+	if group.Platform != PlatformGemini {
+		group.AntigravityCLIOnly = false
 	}
 	if input.FallbackGroupID != nil {
 		// 校验降级分组

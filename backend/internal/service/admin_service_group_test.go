@@ -2390,3 +2390,53 @@ func TestAdminService_CreateGroup_CodexModelsManifestConfigDisabledAccepted(t *t
 	require.Equal(t, []int64{1, 2}, group.CodexModelsManifestConfig.AccountIDs)
 	require.False(t, repo.created.CodexModelsManifestConfig.Enabled)
 }
+
+func TestAdminService_GroupAntigravityCLIOnly(t *testing.T) {
+	repo := &groupRepoStubForAdmin{}
+	svc := &adminServiceImpl{groupRepo: repo}
+	_, err := svc.CreateGroup(context.Background(), &CreateGroupInput{
+		Name: "agy", Platform: PlatformGemini, RateMultiplier: 1, AntigravityCLIOnly: true,
+	})
+	require.NoError(t, err)
+	require.True(t, repo.created.AntigravityCLIOnly)
+
+	// 非 gemini 平台不保存该开关，与降级分组的做法一致：只对 gemini 生效。
+	repo = &groupRepoStubForAdmin{}
+	svc = &adminServiceImpl{groupRepo: repo}
+	_, err = svc.CreateGroup(context.Background(), &CreateGroupInput{
+		Name: "antigravity", Platform: PlatformAntigravity, RateMultiplier: 1, AntigravityCLIOnly: true,
+	})
+	require.NoError(t, err)
+	require.False(t, repo.created.AntigravityCLIOnly)
+
+	repo = &groupRepoStubForAdmin{getByID: &Group{
+		ID: 1, Name: "agy", Platform: PlatformGemini, Status: StatusActive, AntigravityCLIOnly: true,
+	}}
+	svc = &adminServiceImpl{groupRepo: repo, authCacheInvalidator: &authCacheInvalidatorStub{}}
+	_, err = svc.UpdateGroup(context.Background(), 1, &UpdateGroupInput{Name: "renamed"})
+	require.NoError(t, err)
+	require.True(t, repo.updated.AntigravityCLIOnly, "omitted field must keep its value")
+
+	disabled := false
+	_, err = svc.UpdateGroup(context.Background(), 1, &UpdateGroupInput{AntigravityCLIOnly: &disabled})
+	require.NoError(t, err)
+	require.False(t, repo.updated.AntigravityCLIOnly)
+
+	// 已开启的分组改成其他平台时清掉开关。
+	repo = &groupRepoStubForAdmin{getByID: &Group{
+		ID: 1, Name: "agy", Platform: PlatformGemini, Status: StatusActive, AntigravityCLIOnly: true,
+	}}
+	svc = &adminServiceImpl{groupRepo: repo, authCacheInvalidator: &authCacheInvalidatorStub{}}
+	_, err = svc.UpdateGroup(context.Background(), 1, &UpdateGroupInput{Platform: PlatformAntigravity})
+	require.NoError(t, err)
+	require.False(t, repo.updated.AntigravityCLIOnly)
+
+	enabled := true
+	repo = &groupRepoStubForAdmin{getByID: &Group{
+		ID: 1, Name: "agy", Platform: PlatformAntigravity, Status: StatusActive,
+	}}
+	svc = &adminServiceImpl{groupRepo: repo, authCacheInvalidator: &authCacheInvalidatorStub{}}
+	_, err = svc.UpdateGroup(context.Background(), 1, &UpdateGroupInput{AntigravityCLIOnly: &enabled})
+	require.NoError(t, err)
+	require.False(t, repo.updated.AntigravityCLIOnly)
+}

@@ -1170,6 +1170,13 @@ export default {
         fallbackHint: 'Non-Claude Code requests will use this group. Leave empty to reject directly.',
         noFallback: 'No Fallback (Reject)'
       },
+      antigravityCli: {
+        title: 'Antigravity CLI Client Restriction',
+        tooltip:
+          'When enabled, this group only allows the Antigravity CLI (agy). Inference requests from other clients (Gemini CLI, SDKs, curl, etc.) are rejected with 403; read-only GET requests such as model listing and usage are not affected.',
+        enabled: 'Antigravity CLI (agy) Only',
+        disabled: 'Allow All Clients'
+      },
       openaiMessages: {
         title: 'OpenAI Messages Dispatch',
         allowDispatch: 'Allow /v1/messages dispatch',

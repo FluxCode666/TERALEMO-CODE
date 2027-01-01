@@ -150,6 +150,8 @@ type Group struct {
 	// Claude Code 客户端限制
 	ClaudeCodeOnly  bool   `json:"claude_code_only"`
 	FallbackGroupID *int64 `json:"fallback_group_id"`
+	// AntigravityCLIOnly 仅允许 Antigravity CLI（agy）接入，用户侧据此只展示 agy 的接入说明。
+	AntigravityCLIOnly bool `json:"antigravity_cli_only"`
 	// 无效请求兜底分组
 	FallbackGroupIDOnInvalidRequest *int64 `json:"fallback_group_id_on_invalid_request"`
 

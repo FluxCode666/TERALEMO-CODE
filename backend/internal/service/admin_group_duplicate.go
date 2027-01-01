@@ -141,6 +141,7 @@ func cloneGroupForDuplicate(source *Group, operationID string) *Group {
 		AudioSTTPricePerHour:            cloneGroupValuePointer(source.AudioSTTPricePerHour),
 		ClaudeCodeOnly:                  source.ClaudeCodeOnly,
 		ClaudeCodeStrict:                source.ClaudeCodeStrict,
+		AntigravityCLIOnly:              source.AntigravityCLIOnly,
 		FallbackGroupID:                 cloneGroupValuePointer(source.FallbackGroupID),
 		FallbackGroupIDOnInvalidRequest: cloneGroupValuePointer(source.FallbackGroupIDOnInvalidRequest),
 		ModelRouting:                    cloneGroupModelRouting(source.ModelRouting),

@@ -96,6 +96,7 @@ type APIKeyAuthGroupSnapshot struct {
 	ModelPricing                    []ChannelModelPricing         `json:"model_pricing,omitempty"`
 	ClaudeCodeOnly                  bool                          `json:"claude_code_only"`
 	ClaudeCodeStrict                bool                          `json:"claude_code_strict"`
+	AntigravityCLIOnly              bool                          `json:"antigravity_cli_only"`
 	FallbackGroupID                 *int64                        `json:"fallback_group_id,omitempty"`
 	FallbackGroupIDOnInvalidRequest *int64                        `json:"fallback_group_id_on_invalid_request,omitempty"`
 
