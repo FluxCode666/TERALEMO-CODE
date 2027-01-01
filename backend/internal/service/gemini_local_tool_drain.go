@@ -110,7 +110,7 @@ func geminiInspectPayloadContent(payload []byte) (hasFunctionCall bool, hasVisib
 			fc, vis := geminiInspectResponseObject(item)
 			hasFunctionCall = hasFunctionCall || fc
 			hasVisibleOutput = hasVisibleOutput || vis
-			return !(hasFunctionCall && hasVisibleOutput)
+			return !hasFunctionCall || !hasVisibleOutput
 		})
 		return hasFunctionCall, hasVisibleOutput
 	}
@@ -165,9 +165,9 @@ func geminiInspectResponseObject(obj gjson.Result) (hasFunctionCall bool, hasVis
 			if execRes := part.Get("code_execution_result"); execRes.Exists() && execRes.IsObject() {
 				hasVisibleOutput = true
 			}
-			return !(hasFunctionCall && hasVisibleOutput)
+			return !hasFunctionCall || !hasVisibleOutput
 		})
-		return !(hasFunctionCall && hasVisibleOutput)
+		return !hasFunctionCall || !hasVisibleOutput
 	})
 	return hasFunctionCall, hasVisibleOutput
 }
