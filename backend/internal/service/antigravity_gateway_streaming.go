@@ -263,10 +263,8 @@ func (s *AntigravityGatewayService) handleGeminiStreamingResponse(c *gin.Context
 					payload = string(inner)
 				}
 
-				// 解析 usage
-				if u := extractGeminiUsage(inner); u != nil {
-					usage = u
-				}
+				// 解析 usage（防止末尾空/全零 usageMetadata 覆盖前面已观测到的非零用量）
+				mergeGeminiUsage(usage, extractGeminiUsage(inner))
 				var parsed map[string]any
 				if json.Unmarshal(inner, &parsed) == nil {
 					// Check for MALFORMED_FUNCTION_CALL
@@ -447,10 +445,8 @@ func (s *AntigravityGatewayService) handleGeminiStreamToNonStreaming(c *gin.Cont
 
 			last = parsed
 
-			// 提取 usage
-			if u := extractGeminiUsage(inner); u != nil {
-				usage = u
-			}
+			// 提取 usage（防止末尾空/全零 usageMetadata 覆盖前面已观测到的非零用量）
+			mergeGeminiUsage(usage, extractGeminiUsage(inner))
 
 			// Check for MALFORMED_FUNCTION_CALL
 			if candidates, ok := parsed["candidates"].([]any); ok && len(candidates) > 0 {

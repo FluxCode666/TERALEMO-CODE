@@ -61,6 +61,29 @@ func TestFilterHeadersForceRemoveOverridesReasoningIncluded(t *testing.T) {
 	}
 }
 
+func TestFilterHeadersAllowsVM2APILocalToolDrainByDefault(t *testing.T) {
+	src := http.Header{}
+	src.Set("X-Vm2api-Local-Tool-Drain", "1")
+
+	filtered := FilterHeaders(src, CompileHeaderFilter(config.ResponseHeaderConfig{}))
+	if got := filtered.Get("X-Vm2api-Local-Tool-Drain"); got != "1" {
+		t.Fatalf("expected X-Vm2api-Local-Tool-Drain passthrough, got %q", got)
+	}
+}
+
+func TestFilterHeadersForceRemoveOverridesVM2APILocalToolDrain(t *testing.T) {
+	src := http.Header{}
+	src.Set("X-Vm2api-Local-Tool-Drain", "1")
+
+	filtered := FilterHeaders(src, CompileHeaderFilter(config.ResponseHeaderConfig{
+		Enabled:     true,
+		ForceRemove: []string{"x-vm2api-local-tool-drain"},
+	}))
+	if got := filtered.Get("X-Vm2api-Local-Tool-Drain"); got != "" {
+		t.Fatalf("expected X-Vm2api-Local-Tool-Drain removal, got %q", got)
+	}
+}
+
 func TestFilterHeadersEnabledUsesAllowlist(t *testing.T) {
 	src := http.Header{}
 	src.Add("Content-Type", "application/json")

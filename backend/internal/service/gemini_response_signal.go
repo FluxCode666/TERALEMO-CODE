@@ -74,15 +74,23 @@ func detectGeminiResponseSignal(payload []byte) (geminiResponseSignal, bool) {
 
 	if errObj := gjson.GetBytes(payload, "error"); errObj.Exists() && errObj.IsObject() {
 		googleStatus := strings.ToUpper(strings.TrimSpace(errObj.Get("status").String()))
+		errType := strings.ToUpper(strings.TrimSpace(errObj.Get("type").String()))
 		status := int(errObj.Get("code").Int())
 		if status < 400 || status > 599 {
-			status = geminiGoogleStatusToHTTPStatus(googleStatus)
+			if googleStatus != "" {
+				status = geminiGoogleStatusToHTTPStatus(googleStatus)
+			} else {
+				status = geminiErrorTypeToHTTPStatus(errType)
+			}
 		}
 		message := strings.TrimSpace(errObj.Get("message").String())
 		if message == "" {
 			message = "Gemini upstream returned an error event"
 		}
 		reason := googleStatus
+		if reason == "" {
+			reason = errType
+		}
 		if reason == "" {
 			reason = "UPSTREAM_ERROR"
 		}
@@ -239,6 +247,59 @@ func geminiFinishReasonText(reason string) string {
 	}
 }
 
+// isGeminiSSEKeepaliveChunk 判断一条 SSE data 载荷是否是上游（如 vm2api）在排队/首字等待期间
+// 下发的空候选保活心跳，例如：{"candidates":[{"content":{"role":"model","parts":[]},"index":0}]}。
+// 这类心跳帧不携带任何内容、finishReason、promptFeedback 或非零用量，透传给客户端保活即可，
+// 不应计为首字时间（firstTokenMs），也不应掩盖后续断流导致的 EMPTY_STREAM 判定。
+func isGeminiSSEKeepaliveChunk(payload []byte) bool {
+	payload = bytes.TrimSpace(payload)
+	if len(payload) == 0 || !gjson.ValidBytes(payload) {
+		return false
+	}
+	parsed := gjson.ParseBytes(payload)
+	if !parsed.IsObject() {
+		return false
+	}
+	if inner := parsed.Get("response"); inner.Exists() && inner.IsObject() {
+		parsed = inner
+		payload = []byte(inner.Raw)
+	}
+	if errObj := parsed.Get("error"); errObj.Exists() && errObj.IsObject() {
+		return false
+	}
+	if parsed.Get("promptFeedback").Exists() {
+		return false
+	}
+	if u := extractGeminiUsage(payload); u.hasObservedTokens() {
+		return false
+	}
+	candidates := parsed.Get("candidates")
+	if !candidates.IsArray() {
+		return false
+	}
+	isKeepalive := true
+	candidates.ForEach(func(_, cand gjson.Result) bool {
+		if !cand.IsObject() {
+			isKeepalive = false
+			return false
+		}
+		if strings.TrimSpace(cand.Get("finishReason").String()) != "" ||
+			strings.TrimSpace(cand.Get("finishMessage").String()) != "" ||
+			cand.Get("groundingMetadata").Exists() ||
+			cand.Get("safetyRatings").Exists() {
+			isKeepalive = false
+			return false
+		}
+		parts := cand.Get("content.parts")
+		if parts.IsArray() && len(parts.Array()) > 0 {
+			isKeepalive = false
+			return false
+		}
+		return true
+	})
+	return isKeepalive
+}
+
 // geminiGoogleStatusToHTTPStatus 把 google.rpc.Code 名称映射为 HTTP 状态；未知取 502。
 func geminiGoogleStatusToHTTPStatus(status string) int {
 	switch status {
@@ -257,6 +318,29 @@ func geminiGoogleStatusToHTTPStatus(status string) int {
 	case "UNAVAILABLE":
 		return http.StatusServiceUnavailable
 	case "DEADLINE_EXCEEDED":
+		return http.StatusGatewayTimeout
+	default:
+		return http.StatusBadGateway
+	}
+}
+
+// geminiErrorTypeToHTTPStatus 兼容上游以 Anthropic/OpenAI 风格的 error.type（而非 google.rpc status）
+// 写入流内错误信封的形态，例如 {"type":"error","error":{"type":"api_error","message":"..."}}。
+func geminiErrorTypeToHTTPStatus(errType string) int {
+	switch errType {
+	case "INVALID_REQUEST_ERROR":
+		return http.StatusBadRequest
+	case "AUTHENTICATION_ERROR":
+		return http.StatusUnauthorized
+	case "PERMISSION_ERROR":
+		return http.StatusForbidden
+	case "NOT_FOUND_ERROR":
+		return http.StatusNotFound
+	case "RATE_LIMIT_ERROR":
+		return http.StatusTooManyRequests
+	case "OVERLOADED_ERROR":
+		return http.StatusServiceUnavailable
+	case "TIMEOUT_ERROR":
 		return http.StatusGatewayTimeout
 	default:
 		return http.StatusBadGateway
@@ -379,42 +463,44 @@ func (s *GeminiMessagesCompatService) markGeminiResponseSignal(c *gin.Context, a
 
 // markGeminiEmptyResponse 登记"上游 2xx 但没有任何响应内容"的结果：流式指整段 body 没有 data 事件
 // 也没有其它非空内容，非流式指空体、空对象或 candidates 为空数组。只记录不换号。
-func (s *GeminiMessagesCompatService) markGeminiEmptyResponse(c *gin.Context, account *Account, stream bool, upstreamRequestID string) {
+func (s *GeminiMessagesCompatService) markGeminiEmptyResponse(c *gin.Context, account *Account, stream bool, upstreamRequestID string) geminiResponseSignal {
 	reason := geminiSignalEmptyResponseReason
 	message := "Gemini upstream returned an empty response body"
 	if stream {
 		reason = geminiSignalEmptyStreamReason
 		message = "Gemini upstream returned an empty stream body"
 	}
-	s.markGeminiResponseSignal(c, account, geminiResponseSignal{
+	sig := geminiResponseSignal{
 		Kind:    geminiSignalAbnormalStop,
 		Reason:  reason,
 		Message: message,
 		Status:  http.StatusBadGateway,
-	}, stream, upstreamRequestID)
+	}
+	s.markGeminiResponseSignal(c, account, sig, stream, upstreamRequestID)
+	return sig
 }
 
 // finalizeGeminiSSESignal 在上游 SSE 读完后做最终登记：优先登记流中优先级最高的信号；
 // 没有任何 data 事件时，兜底内容超限则放弃判定，为空登记空响应，是非 SSE 的 JSON 则对整段
-// 判定一次，整段没有信号但没有任何响应内容同样登记空响应。
-func (s *GeminiMessagesCompatService) finalizeGeminiSSESignal(c *gin.Context, account *Account, stream bool, upstreamRequestID string, best geminiResponseSignal, sawDataEvent bool, fallback *geminiSSEFallbackBody) {
+// 判定一次，整段没有信号但没有任何响应内容同样登记空响应。返回最终生效的带内信号。
+func (s *GeminiMessagesCompatService) finalizeGeminiSSESignal(c *gin.Context, account *Account, stream bool, upstreamRequestID string, best geminiResponseSignal, sawDataEvent bool, fallback *geminiSSEFallbackBody) geminiResponseSignal {
 	if best.Kind != geminiSignalNone {
 		s.markGeminiResponseSignal(c, account, best, stream, upstreamRequestID)
-		return
+		return best
 	}
 	if sawDataEvent || fallback.Truncated() {
-		return
+		return geminiResponseSignal{}
 	}
 	body := fallback.Bytes()
 	if len(bytes.TrimSpace(body)) == 0 {
-		s.markGeminiEmptyResponse(c, account, stream, upstreamRequestID)
-		return
+		return s.markGeminiEmptyResponse(c, account, stream, upstreamRequestID)
 	}
 	if sig, ok := detectGeminiResponseSignalInBody(body); ok {
 		s.markGeminiResponseSignal(c, account, sig, stream, upstreamRequestID)
-		return
+		return sig
 	}
 	if isGeminiEmptyResponseBody(body) {
-		s.markGeminiEmptyResponse(c, account, stream, upstreamRequestID)
+		return s.markGeminiEmptyResponse(c, account, stream, upstreamRequestID)
 	}
+	return geminiResponseSignal{}
 }
