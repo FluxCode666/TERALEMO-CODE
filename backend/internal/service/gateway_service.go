@@ -655,6 +655,9 @@ type ForwardResult struct {
 	// CacheStorageTokenHours 显式上下文缓存的存储量（缓存 token 数 × 存储小时数），按计费模型的
 	// 存储单价折算为费用后叠加在 token 费用之上。
 	CacheStorageTokenHours float64
+	// SkipUsageRecord 为 true 时表示该次转发不应写入 usage_logs 也不计费
+	//（例如上游已计费的零 token 工具续传 drain、countTokens、或无任何计费产出的流内失败/空流）。
+	SkipUsageRecord bool
 }
 
 // GatewayFailureStage identifies which request stage failed. The zero value is

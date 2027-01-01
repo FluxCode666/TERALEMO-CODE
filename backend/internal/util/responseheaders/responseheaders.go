@@ -35,6 +35,9 @@ var defaultAllowed = map[string]struct{}{
 	// Codex uses this response header to avoid estimating reasoning tokens a
 	// second time when upstream usage already includes them.
 	"x-reasoning-included": {},
+	// Upstream vm2api/open-agy gateways mark zero-token Gemini local tool-continuation
+	// drains so downstream gateways preserve the signal and avoid duplicate 0/0 usage rows.
+	"x-vm2api-local-tool-drain": {},
 }
 
 // hopByHopHeaders 是跳过的 hop-by-hop 头部，这些头部由 HTTP 库自动处理
